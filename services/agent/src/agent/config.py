@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     # Model ids: https://openrouter.ai/models  ("provider/model")
     # SecretStr: never printed in logs or error messages.
     openrouter_api_key: SecretStr = Field(min_length=1)
-    agent_model: str = "anthropic/claude-sonnet-5.5"
+    agent_model: str = "google/gemini-3.8-flash"
     llm_max_tokens: int = 16000  # room for reasoning + reply; hitting it cuts the answer off
     llm_timeout_seconds: float = 60.0
     # The SDK retries 5xx/network errors by itself; its default keeps

@@ -170,7 +170,8 @@ supports tools, and restart. No code changes. Tested:
 
 | `AGENT_MODEL` | Provider | ≈ cost per message |
 |---|---|---|
-| `anthropic/claude-sonnet-5.5` (default) | Anthropic | ~0.4 cent (small talk) – 3 cents (plan + add) |
+| `google/gemini-3.8-flash` (default) | Google | ~0.3 cent (add two todos); slower: 30–45 s for a multi-step message |
+| `anthropic/claude-sonnet-5.5` | Anthropic | ~0.4 cent (small talk) – 3 cents (plan + add) |
 | `google/gemini-2.5-flash` | Google | ~7× cheaper (plan + add ≈ 0.5 cent) |
 
 Each `llm call` log line shows the `model` that answered and its `cost_usd`.
@@ -180,7 +181,7 @@ Each `llm call` log line shows the `model` that answered and its `cost_usd`.
 | Setting | Default | Notes |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — (required) | From https://openrouter.ai/keys — paste it into `.env`, never into a command or a commit |
-| `AGENT_MODEL` | `anthropic/claude-sonnet-5.5` | Any OpenRouter model id |
+| `AGENT_MODEL` | `google/gemini-3.8-flash` | Any OpenRouter model id that supports tools |
 | `LLM_MAX_TOKENS` | 16000 | OpenRouter reserves credit for this maximum — lower it if you get a 402 "requires more credits" |
 | `LLM_RETRY_SECONDS` | 10 | The SDK retries 5xx/network errors; its own default is one hour |
 | `AGENT_MAX_STEPS` | 20 | Max LLM calls per chat message, all agents together |

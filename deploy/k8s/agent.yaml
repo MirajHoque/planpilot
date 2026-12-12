@@ -39,7 +39,7 @@ data:
   API_TIMEOUT_SECONDS: "10"
   # The LLM. Which model, how many steps per message, and the
   # per-user guardrails (step 2i). The same defaults as .env.example.
-  AGENT_MODEL: anthropic/claude-sonnet-5.5
+  AGENT_MODEL: google/gemini-3.8-flash
   AGENT_MAX_STEPS: "20"
   CHAT_MESSAGES_PER_HOUR: "30"
   DAILY_COST_LIMIT_USD: "0.50"

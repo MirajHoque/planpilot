@@ -23,12 +23,13 @@
 #   make logs                    → follow all logs (make logs SERVICE=auth for one)
 #   make down                    → stop and remove the containers (data is kept)
 #
-# The third way (step 4, being built): a local Kubernetes cluster.
+# The third way (step 4): a local Kubernetes cluster.
 #   make k8s-up                  → start the minikube cluster "todo"
 #   make k8s-images              → build the four service images, copy them into the cluster
-#   make k8s-apply               → apply the YAML files in deploy/k8s/ to it
+#   make k8s-apply               → install Envoy Gateway + apply the YAML files in deploy/k8s/
 #   make k8s-status              → what runs in the cluster?
-#   make k8s-forward             → open the app from the Mac: http://localhost:13000
+#   make k8s-tunnel              → open the app through the Gateway: http://localhost
+#   make k8s-forward             → tunnels to single services, for curl (localhost:13000 / :1808x)
 #   make k8s-psql                → psql shell in the cluster's Postgres (admin)
 #   make k8s-down                → stop the cluster (everything is kept)
 #   make k8s-delete              → delete the cluster and its data
@@ -144,14 +145,19 @@ logs:
 # at. Every command here names the context explicitly, so it can
 # never hit another cluster by accident (later there will be AKS too).
 #
-# Order the first time:  make k8s-up → make k8s-images → make k8s-apply
+# Order the first time:  make k8s-up → make k8s-images → make k8s-apply → make k8s-tunnel
 K8S_PROFILE := todo
 K8S_DIR     := deploy/k8s
 KUBECTL     := kubectl --context $(K8S_PROFILE)
 # Our four services. Each one has deploy/k8s/<name>.yaml and an image todo-<name>:local.
 K8S_SERVICES := auth todo agent web
+# Envoy Gateway: the program behind our Gateway (deploy/k8s/gateway.yaml).
+# Pinned, so every run and every machine installs exactly the same
+# version. To upgrade: change it here, then make k8s-apply.
+# Releases: https://github.com/envoyproxy/gateway/releases
+ENVOY_GATEWAY_VERSION := v1.10.1
 
-.PHONY: k8s-up k8s-images k8s-apply k8s-status k8s-forward k8s-psql k8s-down k8s-delete
+.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
 
 ## k8s-up: start the local Kubernetes cluster (creates it the first time; takes a few minutes then)
 k8s-up:
@@ -185,6 +191,45 @@ k8s-images:
 	done
 	@echo "✓ Images are in the cluster. Next (first time): make k8s-apply"
 
+## k8s-gateway: install (or update) Envoy Gateway in the cluster with Helm — make k8s-apply runs it first
+#  Helm is the package manager of Kubernetes. A "chart" is a package of
+#  YAML templates plus settings ("values"); one install of a chart is a
+#  "release" — ours is called eg. Helm remembers each release:
+#  `helm list -A` shows what is installed at which version, and
+#  `helm uninstall eg -n envoy-gateway-system` removes all of it.
+#  The charts come from a container registry (oci://…), like images,
+#  so no `helm repo add` is needed.
+#
+#  Two steps, both with the official Envoy Gateway charts:
+#   1. The CRDs — the object types Gateway, HTTPRoute, … (Gateway API)
+#      and Envoy Gateway's own ones. Without them the cluster doesn't
+#      know what a "Gateway" is, so this must happen BEFORE our
+#      gateway.yaml is applied. Why not let `helm install` do it? Helm
+#      installs CRDs only the FIRST time and never updates them, so a
+#      version bump would leave old CRDs behind. So: `helm template`
+#      only PRINTS the chart's YAML, and kubectl applies it, every time.
+#      (This is the way the Envoy Gateway docs recommend.)
+#      --server-side: the CRDs are huge, too big for the normal
+#      (client-side) apply, which keeps a copy of every object in an
+#      annotation that may hold at most 256 KB.
+#   2. The Envoy Gateway controller, in its own namespace
+#      envoy-gateway-system. It watches our Gateway and HTTPRoutes (in
+#      every namespace) and starts/configures an Envoy proxy pod for them.
+#      `upgrade --install`: install the first time, update after that.
+#      --skip-crds: step 1 already did them.
+#  Then wait until the controller is running.
+EG_CHARTS := oci://docker.io/envoyproxy
+HELM      := helm --kube-context $(K8S_PROFILE)
+
+k8s-gateway:
+	@echo "→ Envoy Gateway $(ENVOY_GATEWAY_VERSION) (Helm)"
+	@$(HELM) template eg $(EG_CHARTS)/gateway-crds-helm --version $(ENVOY_GATEWAY_VERSION) \
+		--set crds.gatewayAPI.enabled=true --set crds.envoyGateway.enabled=true \
+		| $(KUBECTL) apply --server-side --force-conflicts -f - >/dev/null
+	@$(HELM) upgrade --install eg $(EG_CHARTS)/gateway-helm --version $(ENVOY_GATEWAY_VERSION) \
+		-n envoy-gateway-system --create-namespace --skip-crds >/dev/null
+	@$(KUBECTL) -n envoy-gateway-system wait --for=condition=Available deployment/envoy-gateway --timeout=300s
+
 ## k8s-apply: create/update everything in the cluster, then wait until every pod is ready
 #  `apply` = "make the cluster look like these files": creates what
 #  is missing, changes what differs, leaves the rest alone. Safe to repeat.
@@ -203,9 +248,12 @@ k8s-images:
 #       only exists on Mac/Linux, and kubectl on Windows can't open it.)
 #     - Secret openrouter        ← the OPENROUTER_API_KEY line of services/agent/.env,
 #       the same way, through .k8s-openrouter.env.
-#  3. Every YAML file in deploy/k8s/.
-#  4. Wait for Postgres, then for each service.
-k8s-apply:
+#  3. Every YAML file in deploy/k8s/ (incl. the Gateway and the HTTPRoutes,
+#     which is why k8s-gateway runs first).
+#  4. Wait for Postgres, then for each service, then for the Gateway's
+#     Envoy proxy pod (Envoy Gateway creates it a moment after the
+#     Gateway exists, so first wait until it shows up at all).
+k8s-apply: k8s-gateway
 	@for svc in $(K8S_SERVICES); do \
 		minikube -p $(K8S_PROFILE) image ls | grep -q "todo-$$svc:local" || \
 		{ echo "✗ The image todo-$$svc:local is not in the cluster. Run: make k8s-images"; exit 1; }; \
@@ -224,17 +272,44 @@ k8s-apply:
 	@$(KUBECTL) apply -f $(K8S_DIR)/
 	@$(KUBECTL) -n todo rollout status statefulset/postgres --timeout=300s
 	@for svc in $(K8S_SERVICES); do $(KUBECTL) -n todo rollout status deployment/$$svc --timeout=180s || exit 1; done
-	@echo "✓ Everything is ready. Try it: make k8s-forward"
+	@for i in $$(seq 60); do \
+		$(KUBECTL) -n envoy-gateway-system get deployment -l $(GATEWAY_PODS) -o name 2>/dev/null | grep -q . && break; sleep 2; \
+	done
+	@$(KUBECTL) -n envoy-gateway-system wait --for=condition=Available deployment -l $(GATEWAY_PODS) --timeout=180s >/dev/null
+	@echo "✓ Everything is ready. Try it: make k8s-tunnel, then http://localhost"
 
-## k8s-status: pods, services and disks in the todo namespace
+# Labels of the Envoy proxy Deployment for Gateway "todo". Wait on the
+# Deployment, not its pods: a pod being replaced never turns ready.
+# If the proxy hangs (DRAINING): rollout restart deployment -l <these labels>
+GATEWAY_PODS := gateway.envoyproxy.io/owning-gateway-namespace=todo,gateway.envoyproxy.io/owning-gateway-name=todo
+
+## k8s-status: pods, services, disks and the Gateway with its routes
 k8s-status:
 	@$(KUBECTL) -n todo get deployments,pods,services,persistentvolumeclaims
+	@echo
+	@$(KUBECTL) -n todo get gateway,httproute
+	@echo
+	@$(KUBECTL) -n envoy-gateway-system get pods,services
 
-## k8s-forward: reach the cluster from your Mac: web on localhost:13000, auth/todo/agent on :18081/:18082/:18083 (Ctrl+C stops)
+## k8s-tunnel: open the app through the Gateway at http://localhost (keep it running; Ctrl+C stops)
+#  The Gateway's Envoy proxy sits behind a Service of type LoadBalancer.
+#  In a cloud (AKS) the cloud gives such a Service a public IP. minikube
+#  has no cloud, so the Service waits for an address ("<pending>")
+#  until `minikube tunnel` runs: it gives the LoadBalancer the address
+#  127.0.0.1, so port 80 on your laptop leads to the Gateway.
+#  Unlike k8s-forward it is not tied to one pod, so it keeps working
+#  when pods are replaced. It may ask for your password or for
+#  administrator rights: it opens port 80, a "privileged" port.
+k8s-tunnel:
+	@echo "→ open http://localhost   (keep this running · Ctrl+C to stop)"
+	minikube -p $(K8S_PROFILE) tunnel
+
+## k8s-forward: tunnels to single services, for debugging with curl: web :13000, auth/todo/agent :18081/:18082/:18083 (Ctrl+C stops)
 #  The Services only exist INSIDE the cluster. `port-forward` opens a
-#  tunnel from a port on your Mac to a Service. A "1" in front of the
-#  usual port (13000, 18081, …), so it can run next to the native
-#  services. The browser only needs web; the other three are for curl.
+#  tunnel from a port on your laptop to ONE pod behind a Service. A "1"
+#  in front of the usual port (13000, 18081, …), so it can run next to
+#  the native services. It bypasses the Gateway, and breaks when that
+#  pod is replaced — for the browser use make k8s-tunnel instead.
 k8s-forward:
 	@echo "→ open http://localhost:13000   (auth :18081 · todo :18082 · agent :18083 · Ctrl+C to stop)"
 	@$(KUBECTL) -n todo port-forward service/auth 18081:8081 >/dev/null & \

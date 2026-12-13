@@ -151,7 +151,7 @@ export default function TodosPage() {
     <div className="flex-1">
       <header className="border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
-          <span className="font-semibold">Todo</span>
+          <span className="font-semibold">PlanPilot</span>
           <div className="flex items-center gap-3 text-sm">
             <span className="text-zinc-600">{email}</span>
             <button onClick={handleLogout} className="rounded-md px-3 py-1.5 hover:bg-zinc-100">

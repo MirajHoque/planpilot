@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Todo",
-  description: "Todo app with AI agents",
+  title: "PlanPilot",
+  description: "AI-assisted task manager",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

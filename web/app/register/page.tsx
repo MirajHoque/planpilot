@@ -9,7 +9,7 @@ import type { Metadata } from "next";
 
 import { AuthForm } from "@/components/auth-form";
 
-export const metadata: Metadata = { title: "Register · Todo" };
+export const metadata: Metadata = { title: "Register · PlanPilot" };
 
 export default function RegisterPage() {
   return <AuthForm mode="register" />;

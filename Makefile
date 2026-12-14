@@ -3,8 +3,8 @@
 # Each service also has its own Makefile in services/<name>/.
 #
 # Day to day we run every service natively, one terminal each,
-# so you see how they start, log and find each other
-# (see docs/LOCAL_DEV.md). Only Postgres runs in Docker.
+# so you see how they start, log and find each other.
+# Only Postgres runs in Docker.
 #
 #   make db                      → start Postgres (plain docker run)
 #                                  + create each service's user/database

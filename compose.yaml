@@ -6,7 +6,7 @@
 #   make down    → stop and remove the containers (data is kept)
 #
 # This is the SECOND way to run the system. The first one — each
-# service natively in its own terminal (docs/LOCAL_DEV.md) — stays
+# service natively in its own terminal — stays
 # the day-to-day way while you change code. Compose runs the same
 # five pieces as containers, built from the same Dockerfiles that
 # Kubernetes will use in step 4:

@@ -6,7 +6,7 @@
 // Field names match the JSON field names, so a JSON response can be
 // used directly as one of these types.
 //
-// Rule 2 in docs/ROADMAP.md: web never imports another service's
+// Project rule: web never imports another service's
 // code. The only link is this HTTP contract — if a Go struct or a
 // Pydantic model changes, update the matching type here.
 // ============================================================

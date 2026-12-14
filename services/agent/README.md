@@ -1,6 +1,6 @@
 # agent — the AI assistant service (Python / FastAPI)
 
-Extracted from the Go monolith in step 2 of `docs/ROADMAP.md`.
+Extracted from the Go monolith in step 2.
 It owns the agents (orchestrator, todo agent, planner) and their memory
 (`agent_db`), and calls the todo service's HTTP endpoints for todos.
 
@@ -11,7 +11,7 @@ It owns the agents (orchestrator, todo agent, planner) and their memory
 
 ## Run it
 
-Like every service, it runs natively in its own terminal (see `docs/LOCAL_DEV.md`).
+Like every service, it runs natively in its own terminal.
 Start Postgres first (`make db` in the repo root) — it also creates this
 service's user and databases.
 

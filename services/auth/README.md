@@ -1,6 +1,6 @@
 # auth — accounts and tokens
 
-The auth service of the todo system (see `docs/ROADMAP.md`). Split out
+The auth service of the todo system. Split out
 of the Go monolith in step 3b.
 
 - Language: Go · Port: **8081** · Database: **`auth_db`** (user `auth`)

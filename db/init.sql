@@ -1,7 +1,7 @@
 -- ============================================================
 -- db/init.sql — one database + one login user per service.
 --
--- Decision (docs/ROADMAP.md): ONE Postgres server, but each service
+-- Decision: ONE Postgres server, but each service
 -- gets its OWN database and its OWN user. A service can only log in
 -- to its own database, so it cannot read another service's tables —
 -- it has to ask that service over HTTP (rule 3: one owner per table).

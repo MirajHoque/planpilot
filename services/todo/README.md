@@ -1,6 +1,6 @@
 # todo — the todos
 
-The todo service of the todo system (see `docs/ROADMAP.md`). It is what
+The todo service of the todo system. It is what
 was left of the Go monolith after auth (step 3b) and the agent (step 2)
 moved out; in step 3c it got its own name, port and database.
 

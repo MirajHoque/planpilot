@@ -1,6 +1,6 @@
 # web — Next.js frontend
 
-The UI service of the todo system (see `docs/ROADMAP.md`).
+The UI service of the todo system.
 It owns **no data**: everything it shows comes from the backend services over HTTP.
 
 - Framework: Next.js (App Router) + TypeScript + Tailwind CSS
@@ -38,8 +38,8 @@ Kubernetes.
 
 ## Run it (day to day)
 
-Like every service, `web` runs natively in its own terminal
-(see `docs/LOCAL_DEV.md`). Start Postgres, auth, todo and the agent first.
+Like every service, `web` runs natively in its own terminal.
+Start Postgres, auth, todo and the agent first.
 
 ```bash
 cd web

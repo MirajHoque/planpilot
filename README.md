@@ -6,8 +6,7 @@ it for you ("plan my week", "mark the groceries as done") — the agent
 works through the same APIs as the web app, with your login.
 
 It started as a Go monolith and is being split into services one step at
-a time, with the app working after every step (see
-[docs/ROADMAP.md](docs/ROADMAP.md)).
+a time, with the app working after every step.
 
 ## Architecture
 
@@ -84,7 +83,7 @@ Three ways, from simplest to closest to production. Each service needs its
 the same `JWT_SECRET` in auth, todo and agent, and an OpenRouter API key
 for the agent.
 
-**1. Natively**, one terminal per service — see [docs/LOCAL_DEV.md](docs/LOCAL_DEV.md):
+**1. Natively**, one terminal per service:
 
 ```bash
 make db                                   # PostgreSQL in Docker
@@ -101,7 +100,7 @@ make up        # http://localhost:3000
 make down
 ```
 
-**3. Kubernetes** (minikube, kubectl, Helm) — see [docs/K8S_LOCAL.md](docs/K8S_LOCAL.md):
+**3. Kubernetes** (minikube, kubectl, Helm):
 
 ```bash
 make k8s-up        # start the cluster
@@ -123,13 +122,11 @@ web/              Next.js frontend
 libs/go/          generic Go code shared by the Go services
 deploy/k8s/       Kubernetes manifests
 db/init.sql       creates one database + user per service
-docs/             roadmap, local development, Kubernetes guide
 ```
 
 ## Status and next steps
 
 Done: monolith split into four services, Docker Compose, local
-Kubernetes with Gateway API. Next: Azure Kubernetes Service (ACR, Azure
-PostgreSQL, Key Vault, cert-manager), then monitoring (Prometheus,
-Grafana, Loki, Tempo) and CI/CD with GitHub Actions. Details in
-[docs/ROADMAP.md](docs/ROADMAP.md).
+Kubernetes with Gateway API. Next: Azure Kubernetes Service (ACR,
+Key Vault, cert-manager), then monitoring (Prometheus, Grafana, Loki,
+Tempo) and CI/CD with GitHub Actions.

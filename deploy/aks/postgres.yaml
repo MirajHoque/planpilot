@@ -1,0 +1,194 @@
+# ============================================================
+# postgres.yaml — Postgres on AKS: one primary and one standby
+# (streaming replication), each on its own node.
+#
+#   postgres-0   PRIMARY   the only one that accepts writes
+#   postgres-1   standby   a read-only copy, kept up to date
+#
+# ============================================================
+
+# ── Secret: the passwords ────────────────────────────────────
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-admin
+  namespace: todo
+stringData:
+  POSTGRES_USER: todo
+  POSTGRES_PASSWORD: todo
+  POSTGRES_DB: todo
+  # The user the standbys log in with to copy the primary.
+  REPLICATION_PASSWORD: replicator
+---
+# ── ConfigMap: the two replication scripts ───────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-scripts
+  namespace: todo
+data:
+  # Runs ONCE, on the PRIMARY only. It is mounted into
+  # /docker-entrypoint-initdb.d next to init.sql; the image runs those
+  # files only on an EMPTY disk — and only postgres-0 starts empty
+  replication.sh: |
+    # 1. A user that may only replicate, not read tables.
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+      -c "CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD '$REPLICATION_PASSWORD'"
+    # 2. Let it connect from other pods. pg_hba.conf lists who may
+    #    connect; replication connections need their own line
+    #    ("all" databases does not include replication).
+    echo "host replication replicator all scram-sha-256" >> "$PGDATA/pg_hba.conf"
+
+  # Runs in the INIT CONTAINER of every pod, before Postgres starts.
+  # It makes a standby out of postgres-1.
+  clone-from-primary.sh: |
+    set -e
+    ordinal="${HOSTNAME##*-}"
+
+    if [ "$ordinal" = "0" ]; then
+      echo "postgres-0 is the primary: nothing to copy"
+      exit 0
+    fi
+    if [ -s "$PGDATA/PG_VERSION" ]; then
+      echo "the disk already holds a database (a restart): keep it"
+      exit 0
+    fi
+
+    # postgres-0.postgres = the primary's own DNS name
+    until pg_isready -h postgres-0.postgres -U replicator; do
+      echo "waiting for the primary…"
+      sleep 2
+    done
+
+    # Copy the primary's whole data folder onto this pod's empty disk.
+    mkdir -p "$PGDATA"
+    pg_basebackup -h postgres-0.postgres -U replicator -D "$PGDATA" -R -X stream -P
+    chown -R postgres:postgres /var/lib/postgresql
+    chmod 700 "$PGDATA"
+    echo "copied the primary: this pod starts as a standby"
+---
+# ── Service: headless, one DNS name per pod ──────────────────
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: todo
+spec:
+  clusterIP: None     # headless
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+# ── StatefulSet: the three pods and their disks ──────────────
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: todo
+spec:
+  serviceName: postgres       # the headless Service: gives each pod its DNS name
+  replicas: 2                 # one per node; the vCPU quota allows 2 nodes
+
+
+  podManagementPolicy: OrderedReady
+
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      # Never two Postgres pods on one node: losing a node loses at most one copy.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: postgres
+              topologyKey: kubernetes.io/hostname
+      # ── init container: runs to the end BEFORE the main container ──
+      # Same image, because it needs Postgres's tools (pg_basebackup).
+      initContainers:
+        - name: clone-from-primary
+          image: postgres:18-alpine
+          command: ["sh", "/scripts/clone-from-primary.sh"]
+          env:
+            # pg_basebackup reads the password from PGPASSWORD.
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-admin
+                  key: REPLICATION_PASSWORD
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: scripts
+              mountPath: /scripts
+
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+
+          args: ["postgres", "-c", "wal_keep_size=128MB"]
+
+          ports:
+            - name: postgres
+              containerPort: 5432
+
+          # All keys of the Secret become environment variables.
+          envFrom:
+            - secretRef:
+                name: postgres-admin
+
+          volumeMounts:
+            # The data. (Postgres 18+ expects the mount at /var/lib/postgresql.)
+            - name: data
+              mountPath: /var/lib/postgresql
+            # init.sql + replication.sh — run once, on an EMPTY disk only.
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "todo", "-d", "todo"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+
+      volumes:
+        - name: init
+          projected:
+            sources:
+              - configMap:
+                  name: postgres-init
+              - configMap:
+                  name: postgres-scripts
+                  items:
+                    - key: replication.sh
+                      path: replication.sh
+        # The scripts for the init container.
+        - name: scripts
+          configMap:
+            name: postgres-scripts
+
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: premium-retain
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 8Gi

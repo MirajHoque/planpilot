@@ -5,6 +5,6 @@ metadata:
 provisioner: disk.csi.azure.com
 parameters:
   skuName: Premium_LRS
-reclaimPolicy: Retain                    # a deleted PVC leaves its disk (delete it in the MC_ group)
-volumeBindingMode: WaitForFirstConsumer  # create the disk where the pod is scheduled
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true

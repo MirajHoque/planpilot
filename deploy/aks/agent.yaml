@@ -59,7 +59,7 @@ spec:
       containers:
         - name: agent
           image: planpilotacr.azurecr.io/agent:dev
-          imagePullPolicy: Always  # tag dev is overwritten on each push
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8083

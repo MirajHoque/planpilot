@@ -48,7 +48,7 @@ spec:
       containers:
         - name: auth
           image: planpilotacr.azurecr.io/auth:dev
-          imagePullPolicy: Always  # tag dev is overwritten on each push
+          imagePullPolicy: Always
 
           ports:
             - name: http

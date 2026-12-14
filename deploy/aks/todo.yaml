@@ -42,7 +42,7 @@ spec:
       containers:
         - name: todo
           image: planpilotacr.azurecr.io/todo:dev
-          imagePullPolicy: Always  # tag dev is overwritten on each push
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 8082

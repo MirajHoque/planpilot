@@ -37,7 +37,7 @@ spec:
       containers:
         - name: web
           image: planpilotacr.azurecr.io/web:dev
-          imagePullPolicy: Always  # tag dev is overwritten on each push
+          imagePullPolicy: Always
           ports:
             - name: http
               containerPort: 3000

@@ -93,7 +93,6 @@ spec:
   serviceName: postgres       # the headless Service: gives each pod its DNS name
   replicas: 3                 # postgres-0 = primary, -1 and -2 = standbys
 
-
   podManagementPolicy: OrderedReady
 
   selector:

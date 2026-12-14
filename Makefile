@@ -33,6 +33,13 @@
 #   make k8s-psql                → psql shell in the cluster's Postgres (admin)
 #   make k8s-down                → stop the cluster (everything is kept)
 #   make k8s-delete              → delete the cluster and its data
+#
+# The fourth way (step 5): AKS, with the YAML in deploy/aks/.
+#   make aks-start / aks-stop    → start / stop the AKS cluster (stop it when idle: credit)
+#   make aks-images              → build the images, push them to ACR
+#   make aks-apply               → install Envoy Gateway + apply deploy/aks/
+#   make aks-status              → what runs in AKS?
+#   make aks-psql                → psql shell in AKS's Postgres (admin)
 # ============================================================
 
 SERVICE ?= todo
@@ -157,7 +164,7 @@ K8S_SERVICES := auth todo agent web
 # Releases: https://github.com/envoyproxy/gateway/releases
 ENVOY_GATEWAY_VERSION := v1.10.1
 
-.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
+.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-check-images k8s-deploy k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
 
 ## k8s-up: start the local Kubernetes cluster (creates it the first time; takes a few minutes then)
 k8s-up:
@@ -174,13 +181,16 @@ k8s-up:
 #  Build folders (the same as compose.yaml): the Go services from the
 #  repo root (they need libs/go), the agent and web from their own folder.
 #  Only one service: make k8s-images K8S_SERVICES=agent
+# Docker build arguments per service, for the shell loops below.
+SVC_BUILD = case $$svc in \
+		auth|todo) build="-f services/$$svc/Dockerfile ." ;; \
+		agent)     build="services/agent" ;; \
+		web)       build="web" ;; \
+	esac
+
 k8s-images:
 	@for svc in $(K8S_SERVICES); do \
-		case $$svc in \
-			auth|todo) build="-f services/$$svc/Dockerfile ." ;; \
-			agent)     build="services/agent" ;; \
-			web)       build="web" ;; \
-		esac; \
+		$(SVC_BUILD); \
 		echo "→ $$svc: build"; \
 		docker build -q -t todo-$$svc:local $$build >/dev/null || exit 1; \
 		echo "→ $$svc: copy into the cluster"; \
@@ -253,11 +263,17 @@ k8s-gateway:
 #  4. Wait for Postgres, then for each service, then for the Gateway's
 #     Envoy proxy pod (Envoy Gateway creates it a moment after the
 #     Gateway exists, so first wait until it shows up at all).
-k8s-apply: k8s-gateway
+k8s-apply: k8s-check-images k8s-gateway k8s-deploy
+	@echo "✓ Everything is ready. Try it: make k8s-tunnel, then http://localhost"
+
+k8s-check-images:
 	@for svc in $(K8S_SERVICES); do \
 		minikube -p $(K8S_PROFILE) image ls | grep -q "todo-$$svc:local" || \
 		{ echo "✗ The image todo-$$svc:local is not in the cluster. Run: make k8s-images"; exit 1; }; \
 	done
+
+# Steps 1–4 above, for any cluster: K8S_PROFILE = context, K8S_DIR = YAML folder (aks-apply reuses it).
+k8s-deploy:
 	@grep -q '^JWT_SECRET=' services/auth/.env || { echo "✗ services/auth/.env has no JWT_SECRET (see services/auth/README.md)"; exit 1; }
 	@grep -q '^OPENROUTER_API_KEY=..' services/agent/.env && ! grep -q '^OPENROUTER_API_KEY=change-me' services/agent/.env || \
 		{ echo "✗ services/agent/.env has no OPENROUTER_API_KEY (see services/agent/README.md)"; exit 1; }
@@ -276,7 +292,6 @@ k8s-apply: k8s-gateway
 		$(KUBECTL) -n envoy-gateway-system get deployment -l $(GATEWAY_PODS) -o name 2>/dev/null | grep -q . && break; sleep 2; \
 	done
 	@$(KUBECTL) -n envoy-gateway-system wait --for=condition=Available deployment -l $(GATEWAY_PODS) --timeout=180s >/dev/null
-	@echo "✓ Everything is ready. Try it: make k8s-tunnel, then http://localhost"
 
 # Labels of the Envoy proxy Deployment for Gateway "todo". Wait on the
 # Deployment, not its pods: a pod being replaced never turns ready.
@@ -329,6 +344,54 @@ k8s-down:
 ## k8s-delete: delete the cluster AND everything in it, including the database's data
 k8s-delete:
 	minikube delete -p $(K8S_PROFILE)
+
+# ── AKS (step 5) ─────────────────────────────────────────────
+# Same targets as above, pointed at the AKS context and deploy/aks/.
+AKS_RG      := planpilot-rg
+AKS_CLUSTER := planpilot-aks
+ACR         := planpilotacr
+AKS_TAG     := dev
+AKS_MAKE    := $(MAKE) --no-print-directory K8S_PROFILE=$(AKS_CLUSTER) K8S_DIR=deploy/aks
+AKS_KUBECTL := kubectl --context $(AKS_CLUSTER)
+
+.PHONY: aks-start aks-stop aks-images aks-apply aks-status aks-psql
+
+## aks-start: start the AKS cluster and refresh the kubectl context
+aks-start:
+	az aks start -g $(AKS_RG) -n $(AKS_CLUSTER)
+	az aks get-credentials -g $(AKS_RG) -n $(AKS_CLUSTER) --overwrite-existing
+
+## aks-stop: stop the AKS cluster (nodes are deallocated, data is kept)
+aks-stop:
+	az aks stop -g $(AKS_RG) -n $(AKS_CLUSTER)
+
+## aks-images: build the service images and push them to ACR (only one: make aks-images K8S_SERVICES=agent)
+aks-images:
+	@az acr login -n $(ACR) >/dev/null
+	@for svc in $(K8S_SERVICES); do \
+		$(SVC_BUILD); \
+		img=$(ACR).azurecr.io/$$svc:$(AKS_TAG); \
+		echo "→ $$svc: build + push $$img"; \
+		docker build -q --platform linux/amd64 -t $$img $$build >/dev/null || exit 1; \
+		docker push -q $$img >/dev/null || exit 1; \
+		if $(AKS_KUBECTL) -n todo get deployment $$svc >/dev/null 2>&1; then \
+			$(AKS_KUBECTL) -n todo rollout restart deployment/$$svc; \
+		fi; \
+	done
+	@echo "✓ Images are in ACR. Next (first time): make aks-apply"
+
+## aks-apply: install Envoy Gateway and apply deploy/aks/, then wait until every pod is ready
+aks-apply:
+	@$(AKS_MAKE) k8s-gateway k8s-deploy
+	@echo "✓ Everything is ready: http://$$($(AKS_KUBECTL) -n todo get gateway todo -o jsonpath='{.status.addresses[0].value}')"
+
+## aks-status: pods, services, disks and the Gateway in AKS
+aks-status:
+	@$(AKS_MAKE) k8s-status
+
+## aks-psql: psql shell in AKS's Postgres, as the admin user
+aks-psql:
+	@$(AKS_MAKE) k8s-psql
 
 ## svc: run a Makefile target in one service (SERVICE=todo CMD=test)
 svc:

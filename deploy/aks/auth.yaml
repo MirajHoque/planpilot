@@ -119,6 +119,7 @@ metadata:
 spec:
   parentRefs:
     - name: todo
+      sectionName: https
   rules:
     - matches:
         - path:

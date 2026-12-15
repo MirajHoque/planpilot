@@ -37,7 +37,7 @@
 # The fourth way (step 5): AKS, with the YAML in deploy/aks/.
 #   make aks-start / aks-stop    → start / stop the AKS cluster (stop it when idle: credit)
 #   make aks-images              → build the images, push them to ACR
-#   make aks-apply               → install Envoy Gateway + apply deploy/aks/
+#   make aks-apply               → install cert-manager + Envoy Gateway, apply deploy/aks/
 #   make aks-status              → what runs in AKS?
 #   make aks-psql                → psql shell in AKS's Postgres (admin)
 # ============================================================
@@ -353,8 +353,11 @@ ACR         := planpilotacr
 AKS_TAG     := dev
 AKS_MAKE    := $(MAKE) --no-print-directory K8S_PROFILE=$(AKS_CLUSTER) K8S_DIR=deploy/aks
 AKS_KUBECTL := kubectl --context $(AKS_CLUSTER)
+AKS_HOST    := planpilot.iammiraj.me
+# Pinned like Envoy Gateway. Releases: https://github.com/cert-manager/cert-manager/releases
+CERT_MANAGER_VERSION := v1.21.3
 
-.PHONY: aks-start aks-stop aks-images aks-apply aks-status aks-psql
+.PHONY: aks-start aks-stop aks-images aks-cert-manager aks-apply aks-status aks-psql
 
 ## aks-start: start the AKS cluster and refresh the kubectl context
 aks-start:
@@ -380,14 +383,30 @@ aks-images:
 	done
 	@echo "✓ Images are in ACR. Next (first time): make aks-apply"
 
-## aks-apply: install Envoy Gateway and apply deploy/aks/, then wait until every pod is ready
-aks-apply:
-	@$(AKS_MAKE) k8s-gateway k8s-deploy
-	@echo "✓ Everything is ready: http://$$($(AKS_KUBECTL) -n todo get gateway todo -o jsonpath='{.status.addresses[0].value}')"
+## aks-cert-manager: install (or update) cert-manager with Helm — make aks-apply runs it first
+#  crds.enabled: this chart installs and upgrades its CRDs itself.
+#  config.gatewayAPI: issue certificates for Gateways, not only Ingresses.
+aks-cert-manager:
+	@echo "→ cert-manager $(CERT_MANAGER_VERSION) (Helm)"
+	@helm --kube-context $(AKS_CLUSTER) upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager \
+		--version $(CERT_MANAGER_VERSION) -n cert-manager --create-namespace \
+		--set crds.enabled=true \
+		--set config.apiVersion=controller.config.cert-manager.io/v1alpha1 \
+		--set config.kind=ControllerConfiguration \
+		--set config.gatewayAPI.enabled=true \
+		--wait >/dev/null
 
-## aks-status: pods, services, disks and the Gateway in AKS
+## aks-apply: install cert-manager + Envoy Gateway, apply deploy/aks/, then wait until every pod is ready
+aks-apply: aks-cert-manager
+	@$(AKS_MAKE) k8s-gateway k8s-deploy
+	@$(AKS_KUBECTL) -n todo wait --for=condition=Ready certificate/planpilot-tls --timeout=300s >/dev/null
+	@echo "✓ Everything is ready: https://$(AKS_HOST)"
+
+## aks-status: pods, services, disks, the Gateway and the certificate in AKS
 aks-status:
 	@$(AKS_MAKE) k8s-status
+	@echo
+	@$(AKS_KUBECTL) -n todo get certificate
 
 ## aks-psql: psql shell in AKS's Postgres, as the admin user
 aks-psql:

@@ -34,7 +34,9 @@ spec:
     metadata:
       labels:
         app: todo
+        azure.workload.identity/use: "true"
     spec:
+      serviceAccountName: planpilot
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -81,6 +83,17 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: planpilot-kv
 ---
 apiVersion: v1
 kind: Service

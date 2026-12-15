@@ -39,7 +39,9 @@ spec:
     metadata:
       labels:
         app: auth
+        azure.workload.identity/use: "true"
     spec:
+      serviceAccountName: planpilot
       # Pod-level hardening
       securityContext:
         runAsNonRoot: true
@@ -95,6 +97,17 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: planpilot-kv
 ---
 # ── Service: the address auth:8081 ───────────────────────────
 apiVersion: v1

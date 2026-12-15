@@ -1,10 +1,7 @@
 # ============================================================
 # agent.yaml — the Python agent service in the cluster
 #
-# Two Secrets that are NOT in a file, because they hold real
-# secrets — `make aks-apply` creates them from your .env files:
-#   jwt          JWT_SECRET          (from services/auth/.env)
-#   openrouter   OPENROUTER_API_KEY  (from services/agent/.env)
+# Secrets jwt and openrouter come from Azure Key Vault (secrets.yaml).
 #
 # ============================================================
 
@@ -51,7 +48,9 @@ spec:
     metadata:
       labels:
         app: agent
+        azure.workload.identity/use: "true"
     spec:
+      serviceAccountName: planpilot
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -103,9 +102,18 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: planpilot-kv
 ---
 apiVersion: v1
 kind: Service

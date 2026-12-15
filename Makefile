@@ -164,7 +164,7 @@ K8S_SERVICES := auth todo agent web
 # Releases: https://github.com/envoyproxy/gateway/releases
 ENVOY_GATEWAY_VERSION := v1.10.1
 
-.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-check-images k8s-deploy k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
+.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-check-images k8s-env-secrets k8s-deploy k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
 
 ## k8s-up: start the local Kubernetes cluster (creates it the first time; takes a few minutes then)
 k8s-up:
@@ -263,7 +263,7 @@ k8s-gateway:
 #  4. Wait for Postgres, then for each service, then for the Gateway's
 #     Envoy proxy pod (Envoy Gateway creates it a moment after the
 #     Gateway exists, so first wait until it shows up at all).
-k8s-apply: k8s-check-images k8s-gateway k8s-deploy
+k8s-apply: k8s-check-images k8s-gateway k8s-env-secrets k8s-deploy
 	@echo "✓ Everything is ready. Try it: make k8s-tunnel, then http://localhost"
 
 k8s-check-images:
@@ -272,19 +272,23 @@ k8s-check-images:
 		{ echo "✗ The image todo-$$svc:local is not in the cluster. Run: make k8s-images"; exit 1; }; \
 	done
 
-# Steps 1–4 above, for any cluster: K8S_PROFILE = context, K8S_DIR = YAML folder (aks-apply reuses it).
-k8s-deploy:
+# Secrets jwt + openrouter from the .env files (local only; AKS reads them from Key Vault).
+k8s-env-secrets:
 	@grep -q '^JWT_SECRET=' services/auth/.env || { echo "✗ services/auth/.env has no JWT_SECRET (see services/auth/README.md)"; exit 1; }
 	@grep -q '^OPENROUTER_API_KEY=..' services/agent/.env && ! grep -q '^OPENROUTER_API_KEY=change-me' services/agent/.env || \
 		{ echo "✗ services/agent/.env has no OPENROUTER_API_KEY (see services/agent/README.md)"; exit 1; }
 	@$(KUBECTL) apply -f $(K8S_DIR)/namespace.yaml
-	@$(KUBECTL) -n todo create configmap postgres-init --from-file=init.sql=db/init.sql --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	@trap 'rm -f .k8s-jwt.env' EXIT; \
 	grep '^JWT_SECRET=' services/auth/.env > .k8s-jwt.env && \
 	$(KUBECTL) -n todo create secret generic jwt --from-env-file=.k8s-jwt.env --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	@trap 'rm -f .k8s-openrouter.env' EXIT; \
 	grep '^OPENROUTER_API_KEY=' services/agent/.env > .k8s-openrouter.env && \
 	$(KUBECTL) -n todo create secret generic openrouter --from-env-file=.k8s-openrouter.env --dry-run=client -o yaml | $(KUBECTL) apply -f -
+
+# Steps 1–4 above, for any cluster: K8S_PROFILE = context, K8S_DIR = YAML folder (aks-apply reuses it).
+k8s-deploy:
+	@$(KUBECTL) apply -f $(K8S_DIR)/namespace.yaml
+	@$(KUBECTL) -n todo create configmap postgres-init --from-file=init.sql=db/init.sql --dry-run=client -o yaml | $(KUBECTL) apply -f -
 	@$(KUBECTL) apply -f $(K8S_DIR)/
 	@$(KUBECTL) -n todo rollout status statefulset/postgres --timeout=300s
 	@for svc in $(K8S_SERVICES); do $(KUBECTL) -n todo rollout status deployment/$$svc --timeout=180s || exit 1; done

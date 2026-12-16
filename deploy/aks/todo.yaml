@@ -11,15 +11,6 @@ data:
   DB_MAX_CONNS: "5"
   DB_MIN_CONNS: "1"
 ---
-# Writes go to the primary, postgres-0.postgres
-apiVersion: v1
-kind: Secret
-metadata:
-  name: todo-db
-  namespace: todo
-stringData:
-  DATABASE_URL: postgres://todo_svc:todo_svc@postgres-0.postgres:5432/todo_db?sslmode=disable
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -34,7 +25,9 @@ spec:
     metadata:
       labels:
         app: todo
+        azure.workload.identity/use: "true"
     spec:
+      serviceAccountName: planpilot
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -50,9 +43,7 @@ spec:
             - configMapRef:
                 name: todo-config
             - secretRef:
-                name: todo-db
-            - secretRef:
-                name: jwt
+                name: todo-secrets
           startupProbe:
             httpGet:
               path: /health
@@ -81,6 +72,17 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: todo-kv
 ---
 apiVersion: v1
 kind: Service

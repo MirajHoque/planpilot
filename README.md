@@ -6,7 +6,7 @@ it for you ("plan my week", "mark the groceries as done") — the agent
 works through the same APIs as the web app, with your login.
 
 It started as a Go monolith and is being split into services one step at
-a time, with the app working after every step.
+a time.
 
 ## Architecture
 
@@ -123,10 +123,3 @@ libs/go/          generic Go code shared by the Go services
 deploy/k8s/       Kubernetes manifests
 db/init.sql       creates one database + user per service
 ```
-
-## Status and next steps
-
-Done: monolith split into four services, Docker Compose, local
-Kubernetes with Gateway API. Next: Azure Kubernetes Service (ACR,
-Key Vault, cert-manager), then monitoring (Prometheus, Grafana, Loki,
-Tempo) and CI/CD with GitHub Actions.

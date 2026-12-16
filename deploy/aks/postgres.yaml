@@ -7,20 +7,7 @@
 #
 # ============================================================
 
-# ── Secret: the passwords ────────────────────────────────────
-apiVersion: v1
-kind: Secret
-metadata:
-  name: postgres-admin
-  namespace: todo
-stringData:
-  POSTGRES_USER: todo
-  POSTGRES_PASSWORD: todo
-  POSTGRES_DB: todo
-  # The user the standbys log in with to copy the primary.
-  REPLICATION_PASSWORD: replicator
----
-# ── ConfigMap: the two replication scripts ───────────────────
+# ── ConfigMap: init and replication scripts ──────────────────
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -38,6 +25,14 @@ data:
     #    connect; replication connections need their own line
     #    ("all" databases does not include replication).
     echo "host replication replicator all scram-sha-256" >> "$PGDATA/pg_hba.conf"
+
+  # Runs ONCE, on the PRIMARY only, after init.sql: replace the
+  # local-dev passwords with the ones from Key Vault.
+  service-passwords.sh: |
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+      -c "ALTER ROLE auth PASSWORD '$AUTH_DB_PASSWORD'" \
+      -c "ALTER ROLE todo_svc PASSWORD '$TODO_DB_PASSWORD'" \
+      -c "ALTER ROLE agent PASSWORD '$AGENT_DB_PASSWORD'"
 
   # Runs in the INIT CONTAINER of every pod, before Postgres starts.
   # It makes a standby out of postgres-1.
@@ -82,7 +77,7 @@ spec:
       port: 5432
       targetPort: 5432
 ---
-# ── StatefulSet: the three pods and their disks ──────────────
+# ── StatefulSet: the two pods and their disks ──────────────
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -90,7 +85,7 @@ metadata:
   namespace: todo
 spec:
   serviceName: postgres       # the headless Service: gives each pod its DNS name
-  replicas: 2                 # one per node; the vCPU quota allows 2 nodes
+  replicas: 2
 
   podManagementPolicy: OrderedReady
 
@@ -101,8 +96,10 @@ spec:
     metadata:
       labels:
         app: postgres
+        azure.workload.identity/use: "true"
     spec:
-      # Never two Postgres pods on one node: losing a node loses at most one copy.
+      serviceAccountName: planpilot
+      # Never two Postgres pods on one node
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -110,7 +107,7 @@ spec:
                 matchLabels:
                   app: postgres
               topologyKey: kubernetes.io/hostname
-      # ── init container: runs to the end BEFORE the main container ──
+      # ── init container: runs BEFORE the main container ──
       # Same image, because it needs Postgres's tools (pg_basebackup).
       initContainers:
         - name: clone-from-primary
@@ -121,7 +118,7 @@ spec:
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: postgres-admin
+                  name: postgres-secrets
                   key: REPLICATION_PASSWORD
           volumeMounts:
             - name: data
@@ -139,18 +136,25 @@ spec:
             - name: postgres
               containerPort: 5432
 
-          # All keys of the Secret become environment variables.
+          env:
+            - name: POSTGRES_USER
+              value: todo
+            - name: POSTGRES_DB
+              value: todo
+          # Passwords from Key Vault (postgres-kv).
           envFrom:
             - secretRef:
-                name: postgres-admin
+                name: postgres-secrets
 
           volumeMounts:
-            # The data. (Postgres 18+ expects the mount at /var/lib/postgresql.)
             - name: data
               mountPath: /var/lib/postgresql
-            # init.sql + replication.sh — run once, on an EMPTY disk only.
+            # init.sql, replication.sh, service-passwords.sh — run once, on an EMPTY disk only.
             - name: init
               mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: secrets
+              mountPath: /mnt/secrets
               readOnly: true
 
           readinessProbe:
@@ -177,10 +181,18 @@ spec:
                   items:
                     - key: replication.sh
                       path: replication.sh
+                    - key: service-passwords.sh
+                      path: service-passwords.sh
         # The scripts for the init container.
         - name: scripts
           configMap:
             name: postgres-scripts
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: postgres-kv
 
   volumeClaimTemplates:
     - metadata:

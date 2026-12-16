@@ -1,4 +1,4 @@
-# ── ConfigMap: plain settings ────────────────────────────────
+# ── ConfigMap ────────────────────────────────
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -14,15 +14,6 @@ data:
   # Per pod. 2 pods × 5 = at most 10 connections to Postgres.
   DB_MAX_CONNS: "5"
   DB_MIN_CONNS: "1"
----
-# ── Secret: the database address ─────────────────────────────
-apiVersion: v1
-kind: Secret
-metadata:
-  name: auth-db
-  namespace: todo
-stringData:
-  DATABASE_URL: postgres://auth:auth@postgres-0.postgres:5432/auth_db?sslmode=disable
 ---
 # ── Deployment: the pods ─────────────────────────────────────
 apiVersion: apps/v1
@@ -60,9 +51,7 @@ spec:
             - configMapRef:
                 name: auth-config
             - secretRef:
-                name: auth-db
-            - secretRef:
-                name: jwt
+                name: auth-secrets
 
           # ── Probes──
 
@@ -107,7 +96,7 @@ spec:
             driver: secrets-store.csi.k8s.io
             readOnly: true
             volumeAttributes:
-              secretProviderClass: planpilot-kv
+              secretProviderClass: auth-kv
 ---
 # ── Service: the address auth:8081 ───────────────────────────
 apiVersion: v1

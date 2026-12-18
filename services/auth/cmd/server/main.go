@@ -102,7 +102,13 @@ func main() {
 	userRepo := db.NewUserRepository(database)
 
 	// ── 6. Handlers and routes (internal/handlers/routes.go) ───────────────
-	authHandler := handlers.NewAuthHandler(userRepo, jwtService, cfg.BCryptCost)
+	authHandler, err := handlers.NewAuthHandler(userRepo, jwtService, cfg.BCryptCost)
+	if err != nil {
+		log.Error("failed to create auth handler",
+			slog.String(logger.FieldError, err.Error()),
+		)
+		os.Exit(1)
+	}
 	router := handlers.NewRouter(log, database, jwtVerifier, authHandler)
 
 	// ── 7. HTTP server with graceful shutdown ──────────────────────────────

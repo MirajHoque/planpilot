@@ -52,6 +52,10 @@ grafana:
   resources:
     requests: { cpu: 50m, memory: 256Mi }
     limits: { memory: 512Mi }
+  sidecar:
+    datasources:
+      alertmanager:
+        enabled: false 
 
 kube-state-metrics:
   resources:

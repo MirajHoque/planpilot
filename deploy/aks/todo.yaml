@@ -89,6 +89,8 @@ kind: Service
 metadata:
   name: todo
   namespace: todo
+  labels:
+    app: todo # selected by the ServiceMonitor
 spec:
   selector:
     app: todo

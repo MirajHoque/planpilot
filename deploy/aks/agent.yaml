@@ -108,6 +108,8 @@ kind: Service
 metadata:
   name: agent
   namespace: todo
+  labels:
+    app: agent # selected by the ServiceMonitor
 spec:
   selector:
     app: agent

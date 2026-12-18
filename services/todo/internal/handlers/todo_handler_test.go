@@ -384,3 +384,23 @@ func TestHealthEndpointsNeedNoToken(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsCountRoutesByPattern(t *testing.T) {
+	router := newRouter(t)
+	ali := newUser(t)
+	todo := create(t, router, ali, "metrics")
+	call(router, ali, http.MethodPatch, todosPath+"/"+todo.ID, M{"done": true})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics: status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `route="/api/v1/todos/{id}"`) {
+		t.Error("PATCH should be counted under the route pattern /api/v1/todos/{id}")
+	}
+	if strings.Contains(body, todo.ID) {
+		t.Error("todo ids must not appear in metric labels")
+	}
+}

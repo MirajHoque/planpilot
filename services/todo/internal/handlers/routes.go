@@ -1,5 +1,6 @@
 // routes.go — the todo service's URL map: which path runs which handler.
 //
+//	GET    /metrics               Prometheus metrics (not exposed by the gateway)
 //	GET    /health                is the process alive?
 //	GET    /health/ready          can it reach its database?
 //	GET    /api/v1/todos          list my todos          ┐
@@ -24,6 +25,7 @@ import (
 
 	"github.com/MirajHoque/todo-microservice/libs/go/health"
 	"github.com/MirajHoque/todo-microservice/libs/go/jwtauth"
+	"github.com/MirajHoque/todo-microservice/libs/go/metrics"
 	"github.com/MirajHoque/todo-microservice/libs/go/middleware"
 )
 
@@ -44,6 +46,7 @@ func NewRouter(
 	r.Use(middleware.Logger(log))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.RequestLog)
+	r.Use(metrics.Middleware)
 	r.Use(chimiddleware.StripSlashes)
 
 	// Health
@@ -62,5 +65,9 @@ func NewRouter(
 		r.Delete("/{id}", todoHandler.Delete)
 	})
 
-	return r
+	// /metrics is served before the chain, so scrapes are not logged or counted.
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", metrics.Handler())
+	mux.Handle("/", r)
+	return mux
 }

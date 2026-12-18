@@ -163,8 +163,10 @@ K8S_SERVICES := auth todo agent web
 # version. To upgrade: change it here, then make k8s-apply.
 # Releases: https://github.com/envoyproxy/gateway/releases
 ENVOY_GATEWAY_VERSION := v1.10.1
+KPS_VERSION           := 96.8.1
+KPS_CHART             := oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
 
-.PHONY: k8s-up k8s-images k8s-gateway k8s-apply k8s-check-images k8s-env-secrets k8s-deploy k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
+.PHONY: k8s-up k8s-images k8s-gateway k8s-monitoring k8s-prometheus k8s-apply k8s-check-images k8s-env-secrets k8s-deploy k8s-status k8s-tunnel k8s-forward k8s-psql k8s-down k8s-delete
 
 ## k8s-up: start the local Kubernetes cluster (creates it the first time; takes a few minutes then)
 k8s-up:
@@ -239,6 +241,19 @@ k8s-gateway:
 	@$(HELM) upgrade --install eg $(EG_CHARTS)/gateway-helm --version $(ENVOY_GATEWAY_VERSION) \
 		-n envoy-gateway-system --create-namespace --skip-crds >/dev/null
 	@$(KUBECTL) -n envoy-gateway-system wait --for=condition=Available deployment/envoy-gateway --timeout=300s
+
+## k8s-monitoring: Prometheus + Grafana (kube-prometheus-stack) and the ServiceMonitor for our services
+#  Values come from $(K8S_DIR)/monitoring/; only deploy/aks has them (too big for minikube).
+k8s-monitoring:
+	@echo "→ kube-prometheus-stack $(KPS_VERSION) (Helm)"
+	$(HELM) upgrade --install monitoring $(KPS_CHART) --version $(KPS_VERSION) \
+		-n monitoring --create-namespace -f $(K8S_DIR)/monitoring/values.yaml --wait --timeout 10m
+	$(KUBECTL) apply -f $(K8S_DIR)/monitoring/servicemonitors.yaml
+	@echo "✓ Monitoring ready. Prometheus UI: make aks-prometheus"
+
+## k8s-prometheus: open the Prometheus UI at http://localhost:9090 (Ctrl+C to stop)
+k8s-prometheus:
+	$(KUBECTL) -n monitoring port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090
 
 ## k8s-apply: create/update everything in the cluster, then wait until every pod is ready
 #  `apply` = "make the cluster look like these files": creates what
@@ -361,7 +376,7 @@ AKS_HOST    := planpilot.iammiraj.me
 # Pinned like Envoy Gateway. Releases: https://github.com/cert-manager/cert-manager/releases
 CERT_MANAGER_VERSION := v1.21.3
 
-.PHONY: aks-start aks-stop aks-images aks-cert-manager aks-apply aks-status aks-psql
+.PHONY: aks-start aks-stop aks-images aks-cert-manager aks-apply aks-monitoring aks-prometheus aks-status aks-psql
 
 ## aks-start: start the AKS cluster and refresh the kubectl context
 aks-start:
@@ -405,6 +420,14 @@ aks-apply: aks-cert-manager
 	@$(AKS_MAKE) k8s-gateway k8s-deploy
 	@$(AKS_KUBECTL) -n todo wait --for=condition=Ready certificate/planpilot-tls --timeout=300s >/dev/null
 	@echo "✓ Everything is ready: https://$(AKS_HOST)"
+
+## aks-monitoring: install (or update) Prometheus + Grafana in AKS — values in deploy/aks/monitoring/
+aks-monitoring:
+	@$(AKS_MAKE) k8s-monitoring
+
+## aks-prometheus: open AKS's Prometheus UI at http://localhost:9090 (Ctrl+C to stop)
+aks-prometheus:
+	@$(AKS_MAKE) k8s-prometheus
 
 ## aks-status: pods, services, disks, the Gateway and the certificate in AKS
 aks-status:

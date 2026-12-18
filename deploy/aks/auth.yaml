@@ -104,6 +104,8 @@ kind: Service
 metadata:
   name: auth
   namespace: todo
+  labels:
+    app: auth # selected by the ServiceMonitor
 spec:
   selector:
     app: auth

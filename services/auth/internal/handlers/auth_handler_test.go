@@ -46,6 +46,7 @@ type app struct {
 	router   http.Handler
 	database *postgres.DB
 	verifier *jwtauth.Verifier
+	handler  *handlers.AuthHandler
 }
 
 // newApp builds the service exactly like main.go does, on an EMPTY
@@ -74,15 +75,19 @@ func newApp(t *testing.T) *app {
 	}
 
 	verifier := jwtauth.NewVerifier(testSecret)
-	authHandler := handlers.NewAuthHandler(
+	authHandler, err := handlers.NewAuthHandler(
 		db.NewUserRepository(database),
 		auth.NewService(testSecret, time.Hour),
 		bcrypt.MinCost, // fastest hashing — production uses BCRYPT_COST
 	)
+	if err != nil {
+		t.Fatalf("new auth handler: %v", err)
+	}
 	return &app{
 		router:   handlers.NewRouter(quiet, database, verifier, authHandler),
 		database: database,
 		verifier: verifier,
+		handler:  authHandler,
 	}
 }
 
@@ -254,6 +259,27 @@ func TestLoginFailuresLookTheSame(t *testing.T) {
 
 	wantError(t, wrongPassword, http.StatusUnauthorized, "invalid email or password")
 	wantError(t, unknownEmail, http.StatusUnauthorized, "invalid email or password")
+}
+
+// An unknown email must still run a bcrypt comparison, or its faster
+// response would reveal that the email has no account.
+func TestLoginUnknownEmailStillComparesAHash(t *testing.T) {
+	a := newApp(t)
+	var calls int
+	handlers.SetCompare(a.handler, func(hash, password []byte) error {
+		calls++
+		if _, err := bcrypt.Cost(hash); err != nil {
+			t.Errorf("compared against a non-bcrypt hash: %v", err)
+		}
+		return bcrypt.CompareHashAndPassword(hash, password)
+	})
+
+	rec := a.post(login, credentials{Email: "nobody@example.com", Password: ali.Password}, "")
+
+	wantError(t, rec, http.StatusUnauthorized, "invalid email or password")
+	if calls != 1 {
+		t.Errorf("bcrypt comparisons = %d, want 1", calls)
+	}
 }
 
 func TestLoginNeedsEmailAndPassword(t *testing.T) {

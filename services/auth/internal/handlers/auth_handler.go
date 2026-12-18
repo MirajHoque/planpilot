@@ -10,6 +10,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -29,6 +30,10 @@ type AuthHandler struct {
 	users      *db.UserRepository
 	jwtService *auth.Service
 	bcryptCost int
+
+	// dummyHash is compared on unknown emails so they take as long as real ones.
+	dummyHash []byte
+	compare   func(hash, password []byte) error
 }
 
 // NewAuthHandler creates an AuthHandler with its dependencies.
@@ -37,12 +42,18 @@ func NewAuthHandler(
 	users *db.UserRepository,
 	jwtService *auth.Service,
 	bcryptCost int,
-) *AuthHandler {
+) (*AuthHandler, error) {
+	dummyHash, err := bcrypt.GenerateFromPassword([]byte("planpilot-dummy-password"), bcryptCost)
+	if err != nil {
+		return nil, fmt.Errorf("generate dummy hash: %w", err)
+	}
 	return &AuthHandler{
 		users:      users,
 		jwtService: jwtService,
 		bcryptCost: bcryptCost,
-	}
+		dummyHash:  dummyHash,
+		compare:    bcrypt.CompareHashAndPassword,
+	}, nil
 }
 
 // ── Register ─────────────────────────────────────────────────────────────────
@@ -143,9 +154,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	user, err := h.users.FindByEmail(r.Context(), models.NormalizeEmail(req.Email))
 	if err != nil {
 		if errors.Is(err, db.ErrUserNotFound) {
-			// IMPORTANT: return the same error message whether the email
-			// doesn't exist OR the password is wrong. This prevents
-			// attackers from enumerating valid email addresses.
+			// Same message and same bcrypt work as a wrong password,
+			// so neither the body nor the timing reveals the email exists.
+			_ = h.compare(h.dummyHash, []byte(req.Password))
 			respond.Error(w, r, http.StatusUnauthorized, "invalid email or password")
 			return
 		}
@@ -160,7 +171,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// ── 3. Verify password ────────────────────────────────────────────────
 	// bcrypt.CompareHashAndPassword re-hashes the input and compares.
 	// Returns nil if match, error if wrong.
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+	if err := h.compare([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		log.Warn("invalid password attempt",
 			slog.String(logger.FieldUserID, user.ID),
 			slog.String(logger.FieldAction, "login_wrong_password"),

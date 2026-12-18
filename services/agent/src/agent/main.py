@@ -13,6 +13,7 @@ Every request goes through `request_context` (middleware):
   2. store it so every log line of this request includes it
   3. send it back in the response header
   4. log one "request completed" line with status and duration
+  5. count it in the Prometheus metrics served at GET /metrics
 Reusing the caller's X-Request-ID is what lets one ID follow a
 request from web → agent → api in the logs.
 
@@ -38,6 +39,7 @@ from agent.config import get_settings
 from agent.db import open_pool
 from agent.llm import create_llm
 from agent.log import get_logger, request_id_var, setup_logging
+from agent.metrics import metrics_response, observe
 from agent.migrate import migrate
 from agent.routes import actions, chat, conversation, health, usage
 from agent.todo_client import TodoClient
@@ -82,19 +84,23 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def request_context(request: Request, call_next) -> Response:
+        if request.url.path == "/metrics":
+            return await call_next(request)  # scrapes are not logged or counted
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         token = request_id_var.set(request_id)
         start = time.perf_counter()
         try:
             response = await call_next(request)
             response.headers["X-Request-ID"] = request_id
+            seconds = time.perf_counter() - start
+            observe(request, response.status_code, seconds)
             log.info(
                 "request completed",
                 extra={
                     "method": request.method,
                     "path": request.url.path,
                     "status": response.status_code,
-                    "duration_ms": round((time.perf_counter() - start) * 1000),
+                    "duration_ms": round(seconds * 1000),
                 },
             )
             return response
@@ -130,6 +136,8 @@ def create_app() -> FastAPI:
         log.error("unhandled error", exc_info=exc)
         return error_response(500, "internal server error")
 
+    # Prometheus scrapes this; the gateway does not route it.
+    app.add_api_route("/metrics", metrics_response, include_in_schema=False)
     app.include_router(health.router)
     app.include_router(conversation.router)
     app.include_router(chat.router)

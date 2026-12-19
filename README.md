@@ -1,28 +1,14 @@
 # PlanPilot
 
-An AI-assisted task manager, built as microservices and running on
-Kubernetes. You manage your tasks in a web app, or ask an AI agent to do
-it for you ("plan my week", "mark the groceries as done") — the agent
-works through the same APIs as the web app, with your login.
+A Go monolith migrated step by step into microservices, now an
+AI-assisted task planner running on Kubernetes (AKS).
 
-It started as a Go monolith and is being split into services one step at
-a time.
+You manage your tasks in a web app, or ask an AI agent to do it for you. The agent works through
+the same APIs as the web app, with your login.
 
 ## Architecture
 
-```
-                       browser
-                          │
-                 Envoy Gateway (Gateway API)
-   ┌──────────────┬───────┴───────┬──────────────────┐
-   │ /            │ /api/v1/auth  │ /api/v1/todos    │ /api/v1/agent
-   ▼              ▼               ▼                  ▼
-  web            auth            todo   ◀─ HTTP ──  agent ──▶ LLM (OpenRouter)
-  Next.js        Go              Go     user's JWT  Python
-                  │               │                  │
-               auth_db         todo_db            agent_db
-                  └──────── PostgreSQL ──────────────┘
-```
+![PlanPilot architecture on AKS](assets/Architecture.png)
 
 | Service | Language | Responsibility | Database |
 |---|---|---|---|
@@ -59,7 +45,7 @@ Rules the code follows:
 ## Kubernetes
 
 Plain YAML manifests in [deploy/k8s/](deploy/k8s/), tested on a local
-minikube cluster:
+minikube cluster and on Azure Kubernetes Service (AKS):
 
 - One entry point: **Gateway API** with **Envoy Gateway** (installed with
   its Helm chart); each service owns its `HTTPRoute`.
@@ -67,50 +53,79 @@ minikube cluster:
   probes, and a read-only root filesystem.
 - **PostgreSQL as a StatefulSet** with 3 pods: one primary and two
   streaming-replication standbys.
-- Secrets (JWT secret, API key) are created from local `.env` files at
-  deploy time — never stored in YAML.
+- Secrets (JWT secret, API key) are kept in Azure Key Vault.
 
 ## Tech stack
 
 Go 1.26 (chi, pgx) · Python 3.15 (FastAPI, uv) · Next.js 16, React 19,
 Tailwind CSS · PostgreSQL 18 · Docker, Docker Compose · Kubernetes
-(minikube), Gateway API, Envoy Gateway, Helm · OpenRouter
+(minikube, AKS), Gateway API, Envoy Gateway, Helm · Prometheus, Grafana, Loki, Alloy · OpenRouter
 
 ## Run it
 
-Three ways, from simplest to closest to production. Each service needs its
-`.env`, copied from its `.env.example` (`web/.env.local` for the web app):
-the same `JWT_SECRET` in auth, todo and agent, and an OpenRouter API key
-for the agent.
+Each service needs its `.env`, copied from its `.env.example`
+(`web/.env.local` for the web app): the same `JWT_SECRET` in auth, todo
+and agent, and an OpenRouter API key for the agent.
 
-**1. Natively**, one terminal per service:
-
-```bash
-make db                                   # PostgreSQL in Docker
-cd services/auth  && make dev             # :8081
-cd services/todo  && make dev             # :8082
-cd services/agent && make dev             # :8083
-cd web && npm install && npm run dev      # http://localhost:3000
-```
-
-**2. Docker Compose** — the whole system in containers:
+Then start everything with Docker Compose:
 
 ```bash
-make up        # http://localhost:3000
-make down
+docker volume create todo-pgdata
+docker compose up -d --build --wait    # http://localhost:3000
+docker compose down
 ```
 
-**3. Kubernetes** (minikube, kubectl, Helm):
+Or on Kubernetes (minikube, kubectl, Helm):
+
+1. Start a cluster: `minikube start -p todo`
+2. Build the four images as `todo-<service>:local` (auth, todo, agent,
+   web) and load each into the cluster with
+   `minikube -p todo image load todo-<service>:local`.
+3. Install [Envoy Gateway](https://gateway.envoyproxy.io/docs/install/install-helm/)
+   v1.10.1 with Helm: first the CRDs (Gateway API and Envoy Gateway),
+   then the controller in the `envoy-gateway-system` namespace.
+4. Create the namespace, add the `jwt` (`JWT_SECRET`) and `openrouter`
+   (`OPENROUTER_API_KEY`) secrets in the `todo` namespace, then load the
+   DB init script and apply the manifests:
 
 ```bash
-make k8s-up        # start the cluster
-make k8s-images    # build the images, load them into the cluster
-make k8s-apply     # install Envoy Gateway, apply the manifests
-make k8s-tunnel    # http://localhost
+kubectl apply -f deploy/k8s/namespace.yaml
+kubectl -n todo create configmap postgres-init --from-file=init.sql=db/init.sql
+kubectl apply -f deploy/k8s/
 ```
 
-Tests: `make test` in `services/auth`, `services/todo` and
-`services/agent` (the Go tests run against real test databases).
+5. Open the app: `minikube -p todo tunnel`, then http://localhost.
+
+## Observability
+
+Runs on AKS, Helm charts with values in
+[deploy/aks/monitoring/](deploy/aks/monitoring/):
+
+- **Metrics:** every service exposes `/metrics` with the same metric
+  names (Go and Python), scraped by **Prometheus** (kube-prometheus-stack)
+  through a `ServiceMonitor`.
+- **Dashboards:** a **Grafana** dashboard kept as code
+  ([planpilot.json](deploy/aks/monitoring/dashboards/planpilot.json)).
+- **Logs:** **Alloy** collects pod logs on every node and ships them to
+  **Loki**, searchable in Grafana.
+
+Grafana on AKS:
+
+**Cluster compute resources**, CPU and memory per namespace
+
+![Kubernetes compute resources](assets/compute-resource.png)
+
+**Kubelet**, running pods, containers and volumes
+
+![Kubelet](assets/kubelet.png)
+
+**Node Exporter**, CPU, load and memory per node
+
+![Node Exporter](assets/node-exporter.png)
+
+**Persistent volumes**, disk space and inode usage
+
+![Persistent volumes](assets/persistent-volume.png)
 
 ## Repository layout
 
@@ -120,6 +135,9 @@ services/todo     Go task service
 services/agent    Python agent service
 web/              Next.js frontend
 libs/go/          generic Go code shared by the Go services
-deploy/k8s/       Kubernetes manifests
+deploy/k8s/       Kubernetes manifests (minikube)
+deploy/aks/       AKS manifests, TLS, Key Vault secrets, monitoring
 db/init.sql       creates one database + user per service
+compose.yaml      the whole system in Docker Compose
+assets/           README images
 ```

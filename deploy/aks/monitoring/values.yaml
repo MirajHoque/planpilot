@@ -55,7 +55,14 @@ grafana:
   sidecar:
     datasources:
       alertmanager:
-        enabled: false 
+        enabled: false
+  # Logs from Loki (loki-values.yaml), next to the metrics.
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.monitoring.svc:3100
+      access: proxy
 
 kube-state-metrics:
   resources:

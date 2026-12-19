@@ -212,6 +212,20 @@
         { "id": "merge", "options": {} },
         { "id": "organize", "options": { "excludeByName": { "Time": true }, "renameByName": { "job": "Service", "method": "Method", "route": "Route" } } }
       ]
+    },
+    {
+      "id": 10,
+      "type": "logs",
+      "title": "Warnings and errors (logs)",
+      "gridPos": { "x": 0, "y": 30, "w": 24, "h": 10 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending", "enableLogDetails": true },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{namespace=\"todo\", app=~\"$service\"} | json | level=~\"WARN|WARNING|ERROR\" or status >= 500"
+        }
+      ]
     }
   ]
 }

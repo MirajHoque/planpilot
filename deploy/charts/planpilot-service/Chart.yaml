@@ -1,0 +1,8 @@
+apiVersion: v2
+name: planpilot-service
+description: One PlanPilot HTTP service (Deployment, Service, ConfigMap, HTTPRoute).
+type: application
+# Chart version: bump when the templates change.
+version: 0.1.0
+# Default image tag when image.tag is not set.
+appVersion: "dev"

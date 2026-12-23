@@ -1,0 +1,4 @@
+{{ include "svc.name" . }} {{ include "svc.tag" . }} is deployed in namespace {{ .Release.Namespace }}.
+
+Watch the rollout:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "svc.name" . }}

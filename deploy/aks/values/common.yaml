@@ -1,0 +1,8 @@
+# AKS settings shared by every service
+image:
+  registry: planpilotacr.azurecr.io
+  tag: dev
+  pullPolicy: Always
+
+serviceAccountName: planpilot
+workloadIdentity: true

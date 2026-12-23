@@ -1,0 +1,22 @@
+port: 8082
+
+config:
+  ENV: production
+  LOG_LEVEL: info
+  LOG_FORMAT: json
+  DB_MAX_CONNS: "5"
+  DB_MIN_CONNS: "1"
+
+keyVault:
+  providerClass: todo-kv
+  secretName: todo-secrets
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+route:
+  path: /api/v1/todos

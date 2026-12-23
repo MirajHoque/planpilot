@@ -1,0 +1,25 @@
+{{- if .Values.route.path }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "svc.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ .Values.route.gateway }}
+      sectionName: {{ .Values.route.sectionName }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ .Values.route.path }}
+      backendRefs:
+        - name: {{ include "svc.name" . }}
+          port: {{ .Values.port }}
+      {{- with .Values.route.timeout }}
+      timeouts:
+        request: {{ . }}
+      {{- end }}
+{{- end }}

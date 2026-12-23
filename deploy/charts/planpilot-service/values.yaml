@@ -1,0 +1,55 @@
+# Defaults for every service. Per-environment values override these,
+# e.g. deploy/aks/values/common.yaml and deploy/aks/values/auth.yaml.
+
+image:
+  registry: ""        # e.g. planpilotacr.azurecr.io
+  name: ""            # defaults to the release name (auth, todo, ...)
+  tag: ""             # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# Container port; also passed to the app as PORT.
+port: 8080
+
+# Extra environment variables (ConfigMap <name>-config).
+config: {}
+
+serviceAccountName: ""
+# Adds the label that lets Azure workload identity inject a token.
+workloadIdentity: false
+
+# Secrets synced from Key Vault by the Secrets Store CSI driver.
+keyVault:
+  providerClass: ""   # SecretProviderClass to mount, e.g. auth-kv
+  secretName: ""      # Kubernetes Secret it syncs, loaded as env vars
+
+# Writable /tmp (the root filesystem is read-only).
+tmpDir: false
+
+probes:
+  startup:
+    path: /health
+    periodSeconds: 2
+    failureThreshold: 45
+  readiness:
+    path: /health/ready
+    periodSeconds: 5
+  liveness:
+    path: /health
+    periodSeconds: 10
+    failureThreshold: 3
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+# Gateway API route; no route when path is empty.
+route:
+  path: ""
+  gateway: todo
+  sectionName: https
+  timeout: ""         # e.g. 150s

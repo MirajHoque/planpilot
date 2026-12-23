@@ -1,0 +1,32 @@
+port: 3000
+
+config:
+  AUTH_URL: http://auth:8081
+  TODO_URL: http://todo:8082
+  AGENT_URL: http://agent:8083
+
+# No Key Vault secrets - no service account or workload identity
+serviceAccountName: ""
+workloadIdentity: false
+
+tmpDir: true
+
+probes:
+  startup:
+    path: /login
+    failureThreshold: 30
+  readiness:
+    path: /login
+  liveness:
+    path: /login
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi
+
+# Catch-all
+route:
+  path: /

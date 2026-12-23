@@ -1,0 +1,25 @@
+port: 8081
+
+config:
+  ENV: production
+  LOG_LEVEL: info
+  LOG_FORMAT: json
+  JWT_EXPIRY: 24h
+  BCRYPT_COST: "12"
+  # Per pod. 2 pods × 5 = at most 10 connections to Postgres.
+  DB_MAX_CONNS: "5"
+  DB_MIN_CONNS: "1"
+
+keyVault:
+  providerClass: auth-kv
+  secretName: auth-secrets
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+route:
+  path: /api/v1/auth

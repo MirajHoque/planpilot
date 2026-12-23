@@ -1,0 +1,33 @@
+port: 8083
+
+config:
+  HOST: 0.0.0.0
+  ENV: production
+  LOG_LEVEL: info
+  LOG_FORMAT: json
+  DB_MIN_CONNS: "1"
+  DB_MAX_CONNS: "5"
+  # service-to-service call: the agent's tools → todo.
+  TODO_URL: http://todo:8082
+  API_TIMEOUT_SECONDS: "10"
+  AGENT_MODEL: google/gemini-3.8-flash
+  AGENT_MAX_STEPS: "20"
+  CHAT_MESSAGES_PER_HOUR: "30"
+  DAILY_COST_LIMIT_USD: "0.50"
+
+keyVault:
+  providerClass: agent-kv
+  secretName: agent-secrets
+
+tmpDir: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 384Mi
+
+route:
+  path: /api/v1/agent
+  timeout: 150s

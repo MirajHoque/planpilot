@@ -1,0 +1,32 @@
+# todo service; runs when it or the shared Go library changes
+name: todo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/todo/**
+      - libs/go/**
+      - db/init.sql
+      - .github/workflows/todo.yml
+      - .github/workflows/go.yml
+  pull_request:
+    paths:
+      - services/todo/**
+      - libs/go/**
+      - db/init.sql
+      - .github/workflows/todo.yml
+      - .github/workflows/go.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/go.yml
+    with:
+      dir: services/todo

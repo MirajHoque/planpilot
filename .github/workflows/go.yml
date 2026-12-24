@@ -1,0 +1,62 @@
+# Reusable job for a Go module: format, vet, test against Postgres.
+# Called by auth.yml, todo.yml and libs-go.yml.
+name: go
+
+on:
+  workflow_call:
+    inputs:
+      dir:
+        description: Module folder, e.g. services/auth
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Same server as `make db`: admin user todo, port 5433.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: todo
+          POSTGRES_PASSWORD: todo
+          POSTGRES_DB: todo
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U todo -d todo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    defaults:
+      run:
+        working-directory: ${{ inputs.dir }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ inputs.dir }}/go.mod
+          cache-dependency-path: ${{ inputs.dir }}/go.sum
+
+      # Each service's user and database, plus their _test twins.
+      - name: Create databases
+        working-directory: .
+        run: docker exec -i ${{ job.services.postgres.id }} psql -q -v ON_ERROR_STOP=1 -U todo -d postgres < db/init.sql
+
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt -w ."; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
+      # -p 1: onle one package at a time (share one test database)
+      - name: Test
+        run: go test -race -p 1 ./...

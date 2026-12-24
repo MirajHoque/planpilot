@@ -1,0 +1,70 @@
+# Agent service (Python)
+name: agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - services/agent/**
+      - db/init.sql
+      - .github/workflows/agent.yml
+  pull_request:
+    paths:
+      - services/agent/**
+      - db/init.sql
+      - .github/workflows/agent.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: todo
+          POSTGRES_PASSWORD: todo
+          POSTGRES_DB: todo
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U todo -d todo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    defaults:
+      run:
+        working-directory: services/agent
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/agent/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Create databases
+        working-directory: .
+        run: docker exec -i ${{ job.services.postgres.id }} psql -q -v ON_ERROR_STOP=1 -U todo -d postgres < db/init.sql
+
+      - name: Lint
+        run: uv run --frozen ruff check .
+
+      - name: Check formatting
+        run: uv run --frozen ruff format --check .
+
+      - name: Test
+        run: uv run --frozen pytest -q

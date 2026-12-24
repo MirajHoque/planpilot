@@ -1,0 +1,30 @@
+# shared Go library (libs/go).
+name: libs-go
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - libs/go/**
+      - db/init.sql
+      - .github/workflows/libs-go.yml
+      - .github/workflows/go.yml
+  pull_request:
+    paths:
+      - libs/go/**
+      - db/init.sql
+      - .github/workflows/libs-go.yml
+      - .github/workflows/go.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/go.yml
+    with:
+      dir: libs/go

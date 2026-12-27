@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   test:
+    name: Format, vet, test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -57,6 +58,6 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # -p 1: onle one package at a time (share one test database)
+      # -p 1: only one package at a time (share one test database)
       - name: Test
         run: go test -race -p 1 ./...

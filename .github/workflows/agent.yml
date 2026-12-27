@@ -8,11 +8,13 @@ on:
       - services/agent/**
       - db/init.sql
       - .github/workflows/agent.yml
+      - .github/workflows/image.yml
   pull_request:
     paths:
       - services/agent/**
       - db/init.sql
       - .github/workflows/agent.yml
+      - .github/workflows/image.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,6 +25,7 @@ permissions:
 
 jobs:
   test:
+    name: Lint, format, test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -68,3 +71,16 @@ jobs:
 
       - name: Test
         run: uv run --frozen pytest -q
+
+  image:
+    name: Image
+    needs: test
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/image.yml
+    with:
+      service: agent
+      context: services/agent
+      dockerfile: services/agent/Dockerfile

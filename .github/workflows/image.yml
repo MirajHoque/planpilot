@@ -1,0 +1,95 @@
+# Reusable job - build one service's image, scan, push it to ACR
+name: image
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Image name, e.g. auth
+        required: true
+        type: string
+      context:
+        description: Docker build context
+        required: true
+        type: string
+      dockerfile:
+        description: Path to the Dockerfile
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  REGISTRY: planpilotacr.azurecr.io
+
+jobs:
+  push:
+    name: Build, scan and push to ACR
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # OIDC
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to ACR
+        run: az acr login --name planpilotacr
+
+      - name: Short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.REGISTRY }}/${{ inputs.service }}:${{ env.SHORT_SHA }}
+          build-args: |
+            VERSION=${{ env.SHORT_SHA }}
+            REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=${{ inputs.service }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service }}
+
+      - name: Create Trivy HTML report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ inputs.service }}:${{ env.SHORT_SHA }}
+          format: template
+          template: "@/home/runner/.local/bin/trivy-bin/contrib/html.tpl"
+          output: trivy-${{ inputs.service }}.html
+
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-${{ inputs.service }}
+          path: trivy-${{ inputs.service }}.html
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ inputs.service }}:${{ env.SHORT_SHA }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-setup-trivy: true
+
+      - name: Push
+        run: docker push ${{ env.REGISTRY }}/${{ inputs.service }}:${{ env.SHORT_SHA }}
+
+      - name: Summary
+        run: echo "Pushed \`${{ env.REGISTRY }}/${{ inputs.service }}:${{ env.SHORT_SHA }}\`" >> "$GITHUB_STEP_SUMMARY"

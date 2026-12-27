@@ -6,9 +6,6 @@
 #                     package into /app/.venv (from uv.lock, exactly)
 # Stage 2 (runtime) — a clean Python image + that .venv, nothing else
 #
-# The final image has no uv, no dev dependencies (pytest, ruff), no
-# tests and no .env — settings come from environment variables:
-#
 #   docker build -t todo-agent services/agent/
 #   docker run --rm -p 8083:8083 \
 #     --env-file services/agent/.env \
@@ -19,16 +16,14 @@
 #
 # ============================================================
 
-# Pinned by digest
-ARG PYTHON_IMAGE=python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490
+ARG PYTHON_IMAGE=python:3.15.3-slim-trixie
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.7
 
 FROM ${UV_IMAGE} AS uv
 
 # ── Stage 1: Build ───────────────────────────────────────────
 FROM ${PYTHON_IMAGE} AS builder
 
-# uv is a single binary: copy it in instead of pip-installing it.
 COPY --from=uv /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -59,6 +54,12 @@ LABEL org.opencontainers.image.title="todo-agent" \
 
 WORKDIR /app
 
+RUN apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /usr/local/lib/python3*/site-packages/pip /usr/local/lib/python3*/site-packages/pip-* \
+  /usr/local/lib/python3*/ensurepip /usr/local/bin/pip*
+
 COPY --from=builder /app/.venv /app/.venv
 
 ENV PATH="/app/.venv/bin:${PATH}" \
@@ -72,7 +73,6 @@ USER 1000:1000
 
 EXPOSE 8083
 
-# No curl in the image
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/health', timeout=3)"]
 

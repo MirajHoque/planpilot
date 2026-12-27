@@ -1,6 +1,6 @@
 module github.com/MirajHoque/todo-microservice/services/todo
 
-go 1.26.3
+go 1.26.12
 
 require (
 	github.com/MirajHoque/todo-microservice/libs/go v0.0.0

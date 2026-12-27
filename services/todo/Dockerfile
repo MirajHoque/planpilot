@@ -12,11 +12,8 @@
 #
 # ============================================================
 
-# Images are pinned by digest so builds are reproducible —
-
-# ARG is like variable, but its only available during image build.
-ARG GO_IMAGE=golang:1.26.3-alpine3.22@sha256:be93003ee861b3b91b6ebcb22678524947e0cd786c2df3f32af520006b1e54f5
-ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+ARG GO_IMAGE=golang:1.26.12-alpine3.25
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot
 
 # ── Stage 1: Build ───────────────────────────────────────────
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS builder
@@ -59,7 +56,7 @@ WORKDIR /app
 
 COPY --from=builder --chown=nonroot:nonroot /out/todo /app/todo
 
-# Numeric UID so Kubernetes `runAsNonRoot` can verify it.
+# Numeric UID so Kubernetes `runAsNonRoot` can verify it
 USER 65532:65532
 
 EXPOSE 8082

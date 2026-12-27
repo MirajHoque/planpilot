@@ -15,8 +15,7 @@
 #
 # ============================================================
 
-# Pinned by digest
-ARG NODE_IMAGE=node:26.13.0-alpine3.24@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94
+ARG NODE_IMAGE=node:26.15.1-alpine3.25
 
 # ── Stage 1: Dependencies ────────────────────────────────────
 FROM ${NODE_IMAGE} AS deps
@@ -33,7 +32,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Don't send anonymous usage data during builds.
+# Don't send anonymous usage data during builds
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
@@ -54,12 +53,16 @@ ENV NODE_ENV=production \
   PORT=3000 \
   HOSTNAME=0.0.0.0
 
+RUN apk upgrade --no-cache \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+  /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+  /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 COPY --from=builder --chown=1000:1000 /app/.next/standalone ./
 COPY --from=builder --chown=1000:1000 /app/.next/static ./.next/static
 COPY --from=builder --chown=1000:1000 /app/public ./public
 
-# The base image's non-root "node" user. Numeric so Kubernetes
-# `runAsNonRoot` can verify it.
+# The base image's non-root "node" user
 USER 1000:1000
 
 EXPOSE 3000

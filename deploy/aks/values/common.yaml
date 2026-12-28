@@ -4,5 +4,7 @@ image:
   tag: dev
   pullPolicy: Always
 
-serviceAccountName: planpilot
-workloadIdentity: true
+# Key Vault every service reads its secrets from (each with its own identity)
+keyVault:
+  name: planpilot-kv
+  tenantId: cec0703b-aa1e-474f-a0b6-774a05568b47

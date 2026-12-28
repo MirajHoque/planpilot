@@ -14,15 +14,19 @@ spec:
     metadata:
       labels:
         {{- include "svc.labels" . | nindent 8 }}
-        {{- if .Values.workloadIdentity }}
+        {{- if .Values.azureIdentity.clientId }}
         azure.workload.identity/use: "true"
         {{- end }}
       annotations:
         # Changes with the ConfigMap, - pods restart
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.keyVault.secrets }}
+        # Changes with the Key Vault secret list - pods restart and mount the new list
+        checksum/keyvault: {{ include (print $.Template.BasePath "/secretproviderclass.yaml") . | sha256sum }}
+        {{- end }}
     spec:
-      {{- with .Values.serviceAccountName }}
-      serviceAccountName: {{ . }}
+      {{- if .Values.azureIdentity.clientId }}
+      serviceAccountName: {{ include "svc.name" . }}
       {{- end }}
       securityContext:
         runAsNonRoot: true
@@ -38,9 +42,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "svc.name" . }}-config
-            {{- with .Values.keyVault.secretName }}
+            {{- if .Values.keyVault.secrets }}
             - secretRef:
-                name: {{ . }}
+                name: {{ include "svc.name" . }}-keyvault
             {{- end }}
           {{- with .Values.probes.startup }}
           startupProbe:
@@ -70,30 +74,31 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-          {{- if or .Values.tmpDir .Values.keyVault.providerClass }}
+          {{- if or .Values.tmpDir .Values.keyVault.secrets }}
           volumeMounts:
             {{- if .Values.tmpDir }}
             - name: tmp
               mountPath: /tmp
             {{- end }}
-            {{- if .Values.keyVault.providerClass }}
+            {{- if .Values.keyVault.secrets }}
             - name: secrets
               mountPath: /mnt/secrets
               readOnly: true
             {{- end }}
           {{- end }}
-      {{- if or .Values.tmpDir .Values.keyVault.providerClass }}
+      {{- if or .Values.tmpDir .Values.keyVault.secrets }}
       volumes:
         {{- if .Values.tmpDir }}
         - name: tmp
           emptyDir: {}
         {{- end }}
-        {{- with .Values.keyVault.providerClass }}
+        {{- if .Values.keyVault.secrets }}
+        # Mounting is what makes the CSI driver read Key Vault and sync the Secret.
         - name: secrets
           csi:
             driver: secrets-store.csi.k8s.io
             readOnly: true
             volumeAttributes:
-              secretProviderClass: {{ . }}
+              secretProviderClass: {{ include "svc.name" . }}-keyvault
         {{- end }}
       {{- end }}

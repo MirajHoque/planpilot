@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    # Same server as `make db`: admin user todo, port 5433.
     services:
       postgres:
         image: postgres:18-alpine
@@ -47,7 +46,7 @@ jobs:
           go-version-file: ${{ inputs.dir }}/go.mod
           cache-dependency-path: ${{ inputs.dir }}/go.sum
 
-      # Each service's user and database, plus their _test twins.
+      # Each service's user and database, plus their _test database
       - name: Create databases
         working-directory: .
         run: docker exec -i ${{ job.services.postgres.id }} psql -q -v ON_ERROR_STOP=1 -U todo -d postgres < db/init.sql
@@ -58,6 +57,6 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # -p 1: only one package at a time (share one test database)
+      # -p 1: only one package at a time
       - name: Test
         run: go test -race -p 1 ./...

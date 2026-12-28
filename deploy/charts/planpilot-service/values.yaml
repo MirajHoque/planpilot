@@ -1,5 +1,5 @@
 # Defaults for every service. Per-environment values override these,
-# e.g. deploy/aks/values/common.yaml and deploy/aks/values/auth.yaml.
+# e.g. deploy/aks/values/common.yaml and deploy/aks/values/auth.yaml
 
 image:
   registry: ""        # e.g. planpilotacr.azurecr.io
@@ -9,22 +9,27 @@ image:
 
 replicaCount: 2
 
-# Container port; also passed to the app as PORT.
+# Container port; also passed to the app as PORT
 port: 8080
 
 # Extra environment variables (ConfigMap <name>-config).
 config: {}
 
-serviceAccountName: ""
-# Adds the label that lets Azure workload identity inject a token.
-workloadIdentity: false
+# Azure workload identity: the service's own managed identity
+# Empty: no ServiceAccount, no identity (the namespace's default one)
+azureIdentity:
+  clientId: ""        # client ID of the managed identity planpilot-<name>
 
-# Secrets synced from Key Vault by the Secrets Store CSI driver.
+# Secrets from Key Vault, read with azureIdentity by the Secrets Store CSI driver
+# The chart creates SecretProviderClass <name>-keyvault and the pods get each
+# secret as an environment variable (via the synced Secret <name>-keyvault).
 keyVault:
-  providerClass: ""   # SecretProviderClass to mount, e.g. auth-kv
-  secretName: ""      # Kubernetes Secret it syncs, loaded as env vars
+  name: ""            # e.g. planpilot-kv
+  tenantId: ""
+  secrets: []         # - object: jwt-secret   (name in Key Vault)
+                      #   env: JWT_SECRET      (environment variable)
 
-# Writable /tmp (the root filesystem is read-only).
+# Writable /tmp (the root filesystem is read-only)
 tmpDir: false
 
 probes:
@@ -47,7 +52,7 @@ resources:
   limits:
     memory: 128Mi
 
-# Gateway API route; no route when path is empty.
+# Gateway API route; no route when path is empty
 route:
   path: ""
   gateway: todo

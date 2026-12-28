@@ -7,9 +7,16 @@ config:
   DB_MAX_CONNS: "5"
   DB_MIN_CONNS: "1"
 
+# Managed identity planpilot-todo: may read only the secrets below
+azureIdentity:
+  clientId: 11f1fe4a-e7bc-49db-90ae-26bc767c121f
+
 keyVault:
-  providerClass: todo-kv
-  secretName: todo-secrets
+  secrets:
+    - object: jwt-secret
+      env: JWT_SECRET
+    - object: todo-database-url
+      env: DATABASE_URL
 
 resources:
   requests:

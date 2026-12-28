@@ -38,7 +38,7 @@ jobs:
       dir: services/todo
 
   image:
-    name: Image
+    name: Build
     needs: test
     if: github.event_name == 'push'
     permissions:

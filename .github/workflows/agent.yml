@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   test:
-    name: Lint, format, test
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -76,7 +76,7 @@ jobs:
         run: uv run --frozen pytest -q
 
   image:
-    name: Image
+    name: Build
     needs: test
     if: github.event_name == 'push'
     permissions:

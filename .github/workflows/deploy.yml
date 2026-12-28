@@ -1,0 +1,106 @@
+# Deploy one service (or all) to AKS with Helm.
+# Automatic: called by auth/todo/agent/web.yml after the image is pushed.
+# Manual (rollback, redeploy): Actions → deploy → Run workflow.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Service to deploy
+        required: true
+        type: string
+      tag:
+        description: Image tag to deploy -If empty, the first 7 characters of the current commit SHA are used
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Service to deploy
+        required: true
+        type: choice
+        options: [auth, todo, agent, web, all]
+      tag:
+        description: Image tag to deploy - If empty, the short SHA of the selected branch's latest commit is used; that image must exist.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: planpilotacr.azurecr.io
+  CHART: deploy/charts/planpilot-service
+  VALUES: deploy/aks/values
+
+jobs:
+  deploy:
+    name: Helm upgrade on AKS
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    # One deploy per service at a time
+    concurrency:
+      group: deploy-${{ inputs.service }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Services and tag
+        env:
+          SERVICE: ${{ inputs.service }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$SERVICE" = all ]; then services="auth todo agent web"; else services="$SERVICE"; fi
+          echo "SERVICES=$services" >> "$GITHUB_ENV"
+          echo "TAG=${TAG:-${GITHUB_SHA::7}}" >> "$GITHUB_ENV"
+
+      # OIDC
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check images exist in ACR
+        run: |
+          for svc in $SERVICES; do
+            az acr repository show -n planpilotacr --image "$svc:$TAG" >/dev/null \
+              || { echo "::error::$REGISTRY/$svc:$TAG not found in ACR"; exit 1; }
+            echo "✓ $svc:$TAG"
+          done
+
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Get AKS credentials
+        run: az aks get-credentials -g planpilot-rg -n planpilot-aks --overwrite-existing
+
+      # --rollback-on-failure: a rollout that never gets ready returns to the last good revision
+      - name: Helm upgrade
+        run: |
+          for svc in $SERVICES; do
+            echo " $svc:$TAG"
+            helm upgrade "$svc" "$CHART" -n todo \
+              -f "$VALUES/common.yaml" -f "$VALUES/$svc.yaml" \
+              --set image.tag="$TAG" \
+              --wait --rollback-on-failure --timeout 5m
+          done
+
+      - name: Summary
+        run: |
+          {
+            echo "### Deployed \`$TAG\`"
+            for svc in $SERVICES; do echo "- \`$REGISTRY/$svc:$TAG\`"; done
+            echo
+            echo '```'
+            helm list -n todo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

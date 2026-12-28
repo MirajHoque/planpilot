@@ -9,16 +9,19 @@ on:
       - db/init.sql
       - .github/workflows/agent.yml
       - .github/workflows/image.yml
+      - .github/workflows/deploy.yml
   pull_request:
     paths:
       - services/agent/**
       - db/init.sql
       - .github/workflows/agent.yml
       - .github/workflows/image.yml
+      - .github/workflows/deploy.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs: a new push cancels the old run. main: never (it may be deploying).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -84,3 +87,14 @@ jobs:
       service: agent
       context: services/agent
       dockerfile: services/agent/Dockerfile
+
+  # Continuous deployment: the image that was just pushed goes to AKS.
+  deploy:
+    name: Deploy
+    needs: image
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: agent

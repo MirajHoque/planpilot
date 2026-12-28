@@ -10,9 +10,16 @@ config:
   DB_MAX_CONNS: "5"
   DB_MIN_CONNS: "1"
 
+# Managed identity planpilot-auth: may read only the secrets below
+azureIdentity:
+  clientId: fd6be0f6-5f59-43e1-8b6d-580dc32acbad
+
 keyVault:
-  providerClass: auth-kv
-  secretName: auth-secrets
+  secrets:
+    - object: jwt-secret
+      env: JWT_SECRET
+    - object: auth-database-url
+      env: DATABASE_URL
 
 resources:
   requests:

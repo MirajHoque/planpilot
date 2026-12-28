@@ -5,10 +5,6 @@ config:
   TODO_URL: http://todo:8082
   AGENT_URL: http://agent:8083
 
-# No Key Vault secrets - no service account or workload identity
-serviceAccountName: ""
-workloadIdentity: false
-
 tmpDir: true
 
 probes:

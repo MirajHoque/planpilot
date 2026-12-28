@@ -20,7 +20,6 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # PRs: a new push cancels the old run. main: never (it may be deploying).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -88,7 +87,6 @@ jobs:
       context: services/agent
       dockerfile: services/agent/Dockerfile
 
-  # Continuous deployment: the image that was just pushed goes to AKS.
   deploy:
     name: Deploy
     needs: image

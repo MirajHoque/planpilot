@@ -15,9 +15,18 @@ config:
   CHAT_MESSAGES_PER_HOUR: "30"
   DAILY_COST_LIMIT_USD: "0.50"
 
+# Managed identity planpilot-agent: may read only the secrets below
+azureIdentity:
+  clientId: 47e60e7d-f798-4fba-99ad-3028215dab63
+
 keyVault:
-  providerClass: agent-kv
-  secretName: agent-secrets
+  secrets:
+    - object: jwt-secret
+      env: JWT_SECRET
+    - object: agent-database-url
+      env: DATABASE_URL
+    - object: openrouter-api-key
+      env: OPENROUTER_API_KEY
 
 tmpDir: true
 

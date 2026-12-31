@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/MirajHoque/todo-microservice/libs/go/jwtauth"
@@ -31,6 +32,7 @@ import (
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/auth"
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/db"
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/handlers"
+	"github.com/MirajHoque/todo-microservice/services/auth/internal/loginlimit"
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/models"
 	"github.com/MirajHoque/todo-microservice/services/auth/migrations"
 )
@@ -47,7 +49,14 @@ type app struct {
 	database *postgres.DB
 	verifier *jwtauth.Verifier
 	handler  *handlers.AuthHandler
+	redis    *miniredis.Miniredis // in-test Redis for the login limit
 }
+
+// Login limit in the tests: 5 failures within 15 minutes, as in production.
+const (
+	maxFailures = 5
+	failWindow  = 15 * time.Minute
+)
 
 // newApp builds the service exactly like main.go does, on an EMPTY
 // test database.
@@ -74,10 +83,20 @@ func newApp(t *testing.T) *app {
 		t.Fatalf("empty the users table: %v", err)
 	}
 
+	// miniredis: a Redis server inside the test (no real Redis needed),
+	// with the same client settings as main.go (short timeouts).
+	redisServer := miniredis.RunT(t)
+	rdb, err := loginlimit.NewClient("redis://" + redisServer.Addr())
+	if err != nil {
+		t.Fatalf("redis client: %v", err)
+	}
+	t.Cleanup(func() { _ = rdb.Close() })
+
 	verifier := jwtauth.NewVerifier(testSecret)
 	authHandler, err := handlers.NewAuthHandler(
 		db.NewUserRepository(database),
 		auth.NewService(testSecret, time.Hour),
+		loginlimit.New(rdb, maxFailures, failWindow),
 		bcrypt.MinCost, // fastest hashing — production uses BCRYPT_COST
 	)
 	if err != nil {
@@ -88,6 +107,7 @@ func newApp(t *testing.T) *app {
 		database: database,
 		verifier: verifier,
 		handler:  authHandler,
+		redis:    redisServer,
 	}
 }
 
@@ -310,5 +330,96 @@ func TestHealthEndpoints(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Errorf("GET %s: status = %d, want 200 (%s)", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+// ── Login rate limit (Redis) ─────────────────────────────────
+
+// failLogins sends n logins with a wrong password for ali.
+func (a *app) failLogins(t *testing.T, n int) {
+	t.Helper()
+	for i := range n {
+		rec := a.post(login, credentials{Email: ali.Email, Password: "wrong-password"}, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("failed login %d: status = %d, want 401", i+1, rec.Code)
+		}
+	}
+}
+
+func TestLoginIsBlockedAfterTooManyFailures(t *testing.T) {
+	a := newApp(t)
+	a.post(register, ali, "")
+	a.failLogins(t, maxFailures)
+
+	// Blocked now, even with the RIGHT password: the guessing stops here.
+	rec := a.post(login, ali, "")
+	wantError(t, rec, http.StatusTooManyRequests, "too many failed logins; try again in 15 min")
+	if got := rec.Header().Get("Retry-After"); got != "900" {
+		t.Errorf("Retry-After = %q, want 900 (15 min in seconds)", got)
+	}
+
+	// The counter in Redis, as `redis-cli GET login:fail:ali@example.com` shows it.
+	if got, _ := a.redis.Get("login:fail:" + ali.Email); got != "5" {
+		t.Errorf("redis counter = %q, want 5", got)
+	}
+}
+
+func TestLoginWorksAgainAfterTheWindow(t *testing.T) {
+	a := newApp(t)
+	a.post(register, ali, "")
+	a.failLogins(t, maxFailures)
+
+	a.redis.FastForward(failWindow) // 15 minutes later: Redis deleted the key
+
+	if rec := a.post(login, ali, ""); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGoodLoginResetsTheCount(t *testing.T) {
+	a := newApp(t)
+	a.post(register, ali, "")
+	a.failLogins(t, maxFailures-1)
+
+	if rec := a.post(login, ali, ""); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if a.redis.Exists("login:fail:" + ali.Email) {
+		t.Error("the counter was not deleted after a good login")
+	}
+	a.failLogins(t, maxFailures-1) // a fresh start: still allowed
+}
+
+// Unknown emails are counted too, so being blocked doesn't reveal
+// whether an email has an account.
+func TestUnknownEmailsAreLimitedToo(t *testing.T) {
+	a := newApp(t)
+	nobody := credentials{Email: "nobody@example.com", Password: "whatever-123"}
+	for range maxFailures {
+		a.post(login, nobody, "")
+	}
+	wantError(t, a.post(login, nobody, ""), http.StatusTooManyRequests, "too many failed logins; try again in 15 min")
+}
+
+// "Ali@Example.com" and "ali@example.com" are the same account, so they
+// share one counter.
+func TestEmailCaseSharesTheCount(t *testing.T) {
+	a := newApp(t)
+	a.post(register, ali, "")
+	a.failLogins(t, maxFailures-1)
+
+	a.post(login, credentials{Email: "  ALI@Example.com ", Password: "wrong-password"}, "")
+	wantError(t, a.post(login, ali, ""), http.StatusTooManyRequests, "too many failed logins; try again in 15 min")
+}
+
+// Redis down must not lock everyone out: logins go on without the limit.
+func TestLoginWorksWhenRedisIsDown(t *testing.T) {
+	a := newApp(t)
+	a.post(register, ali, "")
+	a.redis.Close()
+
+	a.failLogins(t, maxFailures+1) // not counted, so never blocked
+	if rec := a.post(login, ali, ""); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%s)", rec.Code, rec.Body.String())
 	}
 }

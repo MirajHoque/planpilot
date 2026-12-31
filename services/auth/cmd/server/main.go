@@ -38,6 +38,7 @@ import (
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/config"
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/db"
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/handlers"
+	"github.com/MirajHoque/todo-microservice/services/auth/internal/loginlimit"
 	"github.com/MirajHoque/todo-microservice/services/auth/migrations"
 )
 
@@ -101,8 +102,33 @@ func main() {
 	jwtVerifier := jwtauth.NewVerifier(cfg.JWTSecret)
 	userRepo := db.NewUserRepository(database)
 
+	// Login rate limit, counted in Redis (shared by all auth pods).
+	// No REDIS_URL → off. Redis down → logins still work (fail open),
+	// so it is only checked and logged here, never fatal.
+	var limiter handlers.LoginLimiter = loginlimit.Off{}
+	if cfg.RedisURL == "" {
+		log.Warn("REDIS_URL not set: login rate limit is off")
+	} else {
+		rdb, err := loginlimit.NewClient(cfg.RedisURL)
+		if err != nil {
+			log.Error("invalid redis config", slog.String(logger.FieldError, err.Error()))
+			os.Exit(1)
+		}
+		defer rdb.Close()
+		if err := rdb.Ping(ctx).Err(); err != nil {
+			log.Warn("redis not reachable yet: logins work, but are not limited until it is",
+				slog.String(logger.FieldError, err.Error()),
+			)
+		}
+		limiter = loginlimit.New(rdb, cfg.LoginMaxFailures, cfg.LoginFailureWindow)
+		log.Info("login rate limit on",
+			slog.Int("max_failures", cfg.LoginMaxFailures),
+			slog.String("window", cfg.LoginFailureWindow.String()),
+		)
+	}
+
 	// ── 6. Handlers and routes (internal/handlers/routes.go) ───────────────
-	authHandler, err := handlers.NewAuthHandler(userRepo, jwtService, cfg.BCryptCost)
+	authHandler, err := handlers.NewAuthHandler(userRepo, jwtService, limiter, cfg.BCryptCost)
 	if err != nil {
 		log.Error("failed to create auth handler",
 			slog.String(logger.FieldError, err.Error()),

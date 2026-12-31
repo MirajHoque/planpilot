@@ -1,6 +1,4 @@
-// Package config loads the auth service's configuration from environment variables.
-// We never hardcode secrets. Every value has a clear default or panics loudly
-// at startup if it's missing — fail fast, fail clearly.
+// Package config loads the auth service's configuration from environment variables
 package config
 
 import (
@@ -32,6 +30,11 @@ type Config struct {
 	JWTExpiry  time.Duration // how long a token is valid
 	BCryptCost int           // how slow password hashing is (higher = safer and slower)
 
+	// Login rate limit (package loginlimit). Empty RedisURL = limit off.
+	RedisURL           string        // redis://:password@host:6379/0
+	LoginMaxFailures   int           // failed logins per email before it is blocked
+	LoginFailureWindow time.Duration // how long the failures are counted (and the block lasts)
+
 	// Logging
 	LogLevel  string // "debug" | "info" | "warn" | "error"
 	LogFormat string // "json" | "text"
@@ -61,6 +64,11 @@ func Load() (*Config, error) {
 		JWTExpiry:  getDuration("JWT_EXPIRY", 24*time.Hour),
 		BCryptCost: getInt("BCRYPT_COST", 12),
 
+		// Login rate limit
+		RedisURL:           getEnv("REDIS_URL", ""),
+		LoginMaxFailures:   getInt("LOGIN_MAX_FAILURES", 5),
+		LoginFailureWindow: getDuration("LOGIN_FAILURE_WINDOW", 15*time.Minute),
+
 		// Logging
 		LogLevel:  getEnv("LOG_LEVEL", "info"),
 		LogFormat: getEnv("LOG_FORMAT", "json"),
@@ -80,6 +88,12 @@ func (c *Config) validate() error {
 	}
 	if c.BCryptCost < 10 || c.BCryptCost > 31 {
 		return fmt.Errorf("config: BCRYPT_COST must be between 10 and 31, got %d", c.BCryptCost)
+	}
+	if c.LoginMaxFailures < 1 {
+		return fmt.Errorf("config: LOGIN_MAX_FAILURES must be at least 1, got %d", c.LoginMaxFailures)
+	}
+	if c.LoginFailureWindow <= 0 {
+		return fmt.Errorf("config: LOGIN_FAILURE_WINDOW must be positive, got %s", c.LoginFailureWindow)
 	}
 	if len(c.JWTSecret) < 32 {
 		return fmt.Errorf("config: JWT_SECRET must be at least 32 characters")

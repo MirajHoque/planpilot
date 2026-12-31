@@ -12,7 +12,7 @@ of the Go monolith in step 3b.
 | Endpoint | Needs a token? | What it does |
 |---|---|---|
 | `POST /api/v1/auth/register` | no | Creates an account, returns `{token, user}` |
-| `POST /api/v1/auth/login` | no | Checks email + password, returns `{token, user}` |
+| `POST /api/v1/auth/login` | no | Checks email + password, returns `{token, user}`; `429` after too many failures |
 | `POST /api/v1/auth/logout` | yes | Only logs it — a JWT can't be "switched off"; the browser deletes it |
 | `GET /health` | no | Is the process alive? |
 | `GET /health/ready` | no | Can it reach its database? |
@@ -48,12 +48,40 @@ response. A wrong password and an unknown email give the same answer
 have an account. Emails are lower-cased and trimmed at register and
 login.
 
+## Login rate limit (Redis)
+
+After **5 failed logins for one email within 15 minutes**, that email
+gets `429 too many failed logins; try again in N min` (with a
+`Retry-After` header in seconds), even with the right password.
+A good login resets the count. Unknown emails are counted too, so a
+429 doesn't reveal whether an account exists.
+
+The counts live in Redis, so both auth pods see the same numbers:
+
+```
+failed login  →  INCR login:fail:<email>  +  EXPIRE … 900 NX   (one transaction)
+before login  →  GET: 5 or more → 429, TTL = seconds left
+good login    →  DEL
+```
+
+Redis is optional: without `REDIS_URL` the limit is off (a warning at
+start-up), and if Redis is down logins still work, just unlimited.
+Trade-off: anyone who knows your email can lock it for 15 minutes.
+
+See it in Redis after a few wrong passwords (`make redis-cli`):
+
+```
+GET login:fail:ali@example.com    → "3"
+TTL login:fail:ali@example.com    → 742
+```
+
 ## Run it
 
 One-time setup:
 
 ```bash
 make db                                   # in the repo root: creates auth_db + user auth
+make redis                                # in the repo root: Redis for the login rate limit (optional)
 cd services/auth
 cp .env.example .env                      # then set JWT_SECRET to the SAME value as services/todo/.env
 ```
@@ -101,6 +129,9 @@ docker run --rm -p 8081:8081 --env-file services/auth/.env \
 | `JWT_SECRET` | — (required, ≥ 32 chars) | Signs the tokens; same value in every service |
 | `JWT_EXPIRY` | `24h` | How long a token is valid |
 | `BCRYPT_COST` | `12` | How slow password hashing is (10–31) |
+| `REDIS_URL` | empty (limit off) | Redis for the login rate limit, e.g. `redis://:redis@localhost:6379/0` |
+| `LOGIN_MAX_FAILURES` | `5` | Failed logins per email before it is blocked |
+| `LOGIN_FAILURE_WINDOW` | `15m` | How long failures are counted, and how long the block lasts |
 | `LOG_LEVEL`, `LOG_FORMAT` | `info`, `json` | Logging |
 
 ## Layout
@@ -113,6 +144,7 @@ docker run --rm -p 8081:8081 --env-file services/auth/.env \
 | `internal/db/user_repository.go` | All SQL for the `users` table |
 | `internal/models/` | `User` and the request/response bodies |
 | `internal/handlers/` | `routes.go` (URL map), `auth_handler.go` (register, login, logout), tests |
+| `internal/loginlimit/` | Counts failed logins per email in Redis |
 | `migrations/` | SQL files, run at start-up |
 
 Generic code — logger, middleware, database pool, migration runner,

@@ -8,11 +8,14 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -24,11 +27,19 @@ import (
 	"github.com/MirajHoque/todo-microservice/services/auth/internal/models"
 )
 
+// LoginLimiter counts failed logins per email
+type LoginLimiter interface {
+	Blocked(ctx context.Context, email string) (time.Duration, error) // 0 = may try
+	Fail(ctx context.Context, email string) error
+	Reset(ctx context.Context, email string) error
+}
+
 // AuthHandler holds the dependencies for auth endpoints.
 // Dependencies are injected — the handler doesn't create them.
 type AuthHandler struct {
 	users      *db.UserRepository
 	jwtService *auth.Service
+	limiter    LoginLimiter
 	bcryptCost int
 
 	// dummyHash is compared on unknown emails so they take as long as real ones.
@@ -41,6 +52,7 @@ type AuthHandler struct {
 func NewAuthHandler(
 	users *db.UserRepository,
 	jwtService *auth.Service,
+	limiter LoginLimiter,
 	bcryptCost int,
 ) (*AuthHandler, error) {
 	dummyHash, err := bcrypt.GenerateFromPassword([]byte("planpilot-dummy-password"), bcryptCost)
@@ -50,6 +62,7 @@ func NewAuthHandler(
 	return &AuthHandler{
 		users:      users,
 		jwtService: jwtService,
+		limiter:    limiter,
 		bcryptCost: bcryptCost,
 		dummyHash:  dummyHash,
 		compare:    bcrypt.CompareHashAndPassword,
@@ -149,14 +162,39 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ── 2. Look up user by email ──────────────────────────────────────────
-	// Same clean-up as register, so "Ali@Example.com" finds "ali@example.com".
-	user, err := h.users.FindByEmail(r.Context(), models.NormalizeEmail(req.Email))
+	// Same clean-up as register, so "Ali@Example.com" finds "ali@example.com"
+	// (and shares its failure count).
+	email := models.NormalizeEmail(req.Email)
+
+	// ── 2. Too many failed logins for this email? ─────────────────────────
+	// Checked before the password, so a blocked email can't keep guessing.
+	wait, err := h.limiter.Blocked(r.Context(), email)
+	if err != nil {
+		log.Warn("login limit unavailable, allowing the attempt",
+			slog.String(logger.FieldError, err.Error()),
+			slog.String(logger.FieldAction, "login_limit_unavailable"),
+		)
+	}
+	if wait > 0 {
+		log.Warn("login blocked: too many failed attempts",
+			slog.String(logger.FieldAction, "login_blocked"),
+		)
+		seconds := int(wait.Round(time.Second).Seconds())
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		respond.Error(w, r, http.StatusTooManyRequests,
+			fmt.Sprintf("too many failed logins; try again in %d min", (seconds+59)/60))
+		return
+	}
+
+	// ── 3. Look up user by email ──────────────────────────────────────────
+	user, err := h.users.FindByEmail(r.Context(), email)
 	if err != nil {
 		if errors.Is(err, db.ErrUserNotFound) {
 			// Same message and same bcrypt work as a wrong password,
 			// so neither the body nor the timing reveals the email exists.
+			// It counts as a failure too, for the same reason.
 			_ = h.compare(h.dummyHash, []byte(req.Password))
+			h.countFailure(r.Context(), log, email)
 			respond.Error(w, r, http.StatusUnauthorized, "invalid email or password")
 			return
 		}
@@ -168,7 +206,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ── 3. Verify password ────────────────────────────────────────────────
+	// ── 4. Verify password ────────────────────────────────────────────────
 	// bcrypt.CompareHashAndPassword re-hashes the input and compares.
 	// Returns nil if match, error if wrong.
 	if err := h.compare([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
@@ -176,12 +214,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			slog.String(logger.FieldUserID, user.ID),
 			slog.String(logger.FieldAction, "login_wrong_password"),
 		)
+		h.countFailure(r.Context(), log, email)
 		// Same message as "user not found" — prevents email enumeration.
 		respond.Error(w, r, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
 
-	// ── 4. Issue JWT token ────────────────────────────────────────────────
+	// ── 5. Issue JWT token ────────────────────────────────────────────────
 	token, err := h.jwtService.CreateToken(user.ID)
 	if err != nil {
 		log.Error("failed to create token",
@@ -197,6 +236,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		slog.String(logger.FieldAction, "login_ok"),
 	)
 
+	// A good login starts the count again from 0.
+	if err := h.limiter.Reset(r.Context(), email); err != nil {
+		log.Warn("could not reset the login failures",
+			slog.String(logger.FieldError, err.Error()),
+			slog.String(logger.FieldAction, "login_limit_unavailable"),
+		)
+	}
+
 	// Clear password hash before sending — extra safety beyond json:"-"
 	user.PasswordHash = ""
 
@@ -204,6 +251,17 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		Token: token,
 		User:  user,
 	})
+}
+
+// countFailure adds one failed login for email. If Redis doesn't answer,
+// it is only logged: the 401 goes out anyway.
+func (h *AuthHandler) countFailure(ctx context.Context, log *slog.Logger, email string) {
+	if err := h.limiter.Fail(ctx, email); err != nil {
+		log.Warn("could not count the failed login",
+			slog.String(logger.FieldError, err.Error()),
+			slog.String(logger.FieldAction, "login_limit_unavailable"),
+		)
+	}
 }
 
 // ── Logout ────────────────────────────────────────────────────────────────────

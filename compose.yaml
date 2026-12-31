@@ -75,9 +75,12 @@ services:
       - ./services/auth/.env
     environment:
       DATABASE_URL: postgres://auth:auth@postgres:5432/auth_db?sslmode=disable
+      REDIS_URL: redis://:redis@redis:6379/0
 
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   # ── todo (Go) ─────────────────────────────────────────────

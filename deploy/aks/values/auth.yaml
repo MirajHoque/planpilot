@@ -20,6 +20,9 @@ keyVault:
       env: JWT_SECRET
     - object: auth-database-url
       env: DATABASE_URL
+    # redis://:<redis-password>@redis:6379/0(Database number) — login rate limit
+    - object: auth-redis-url
+      env: REDIS_URL
 
 resources:
   requests:

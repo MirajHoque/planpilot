@@ -9,12 +9,18 @@ on:
       - .github/workflows/web.yml
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
+      - deploy/aks/values/web.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
   pull_request:
     paths:
       - web/**
       - .github/workflows/web.yml
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
+      - deploy/aks/values/web.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

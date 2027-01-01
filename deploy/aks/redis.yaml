@@ -1,0 +1,122 @@
+# ============================================================
+# redis - auth's login rate limit
+#   auth pods ── redis://:<password>@redis:6379/0 ──▶ Service redis ──▶ pod
+# ============================================================
+
+# ── Service: redis:6379 inside the cluster ───────
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: todo
+spec:
+  selector:
+    app: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+# ── Deployment: the Redis pod ────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: todo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: redis
+
+      # Pod-level hardening
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          command:
+            - sh
+            - -c
+            - >-
+              exec redis-server
+              --requirepass "$REDIS_PASSWORD"
+              --save "" --appendonly no
+              --maxmemory 64mb --maxmemory-policy volatile-ttl
+
+          ports:
+            - name: redis
+              containerPort: 6379
+
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_PASSWORD
+            # redis-cli (probes, kubectl exec) logs in with this
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: redis-secrets
+                  key: REDIS_PASSWORD
+
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+
+          volumeMounts:
+            # /data is Redis's working directory; empty and in memory
+            - name: data
+              mountPath: /data
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+
+          # Container-level hardening
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+      volumes:
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: redis-kv

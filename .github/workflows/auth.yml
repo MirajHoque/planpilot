@@ -12,6 +12,9 @@ on:
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
       - .github/workflows/go.yml
+      - deploy/aks/values/auth.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
   pull_request:
     paths:
       - services/auth/**
@@ -21,6 +24,9 @@ on:
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
       - .github/workflows/go.yml
+      - deploy/aks/values/auth.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

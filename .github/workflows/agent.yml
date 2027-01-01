@@ -10,6 +10,9 @@ on:
       - .github/workflows/agent.yml
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
+      - deploy/aks/values/agent.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
   pull_request:
     paths:
       - services/agent/**
@@ -17,6 +20,9 @@ on:
       - .github/workflows/agent.yml
       - .github/workflows/image.yml
       - .github/workflows/deploy.yml
+      - deploy/aks/values/agent.yaml
+      - deploy/aks/values/common.yaml
+      - deploy/charts/planpilot-service/**
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
